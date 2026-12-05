@@ -80,8 +80,8 @@ naming the offending file (never the secret) so the panel can show a fixable err
 ## Mounts
 
 - **Main panel**: contributes a keyed `main` slot entry (`kian`) and a
-  `sidebar.panellist` icon. Clicking the icon opens the panel through
-  `ctx.layout.selectPanel('kian')`.
+  `sidebar.panellist` icon. DSH maps the sidebar entry id to the keyed `main`
+  entry, so clicking the Kian icon opens the panel.
 - **Right-sidebar tab**: registers the `kian` tab kind (`keepMounted`, multiple) and
   its body and title seats under `sidebar.right.pane.tab`.
 
@@ -134,13 +134,18 @@ proxying, error envelopes and the SSE stream. The client suite loads the real
 `lib/client.js` bundle with stub React and a stub module loader; it asserts the exported
 pure helpers and the apply-time registrations (both mounts).
 
-## Not verified
+## Verification
 
-This plugin has not been loaded into a real DSH build. Concretely unverified: whether
-the shipped DSH `0.2.2-rc.5` client accepts an external bundle that registers both a
-`main` panel and a right-sidebar tab; whether the Electron renderer sends an `Origin`
-header (or an opaque one) for same-origin `fetch`; and how the two mounts behave at
-scale with long histories. The tests above are unit/contract level only.
+Observed in a real DSH Desktop `0.2.2-rc.5` build: the external bundle loads, the Kian
+sidebar entry opens the main panel, history renders, and a composer round trip
+(panel -> host proxy -> bridge -> kian Router -> reply -> SSE) completes in one
+window. Same-origin `fetch` from the renderer passes the plugin guard, so the
+renderer sends either no `Origin` header or a matching one.
+
+Still unverified: the right-sidebar tab has unit coverage but has not been observed in
+a live window; the unreachable-bridge banner has not been exercised through the UI;
+and neither mount has been run against a long (multi-thousand row) history. The
+automated tests above are unit/contract level only.
 
 ## Layout
 
