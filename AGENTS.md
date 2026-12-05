@@ -7,7 +7,7 @@ applies; this file only adds project-specific rules.
 
 ```bash
 npm run check   # node --check for both halves (no build step, no bundler)
-npm test        # node --test test/
+npm test        # node --test (auto-discovers test/)
 ```
 
 There is no build step and the plugin is dependency-free ESM. Do not add a bundler, a
@@ -70,5 +70,8 @@ Conventions follow dsh-side-chat:
 5. `gh release create vX.Y.Z --title "vX.Y.Z — <one-line title>" --notes-file <notes>`.
    The body carries a summary, `## What changed`, `## Verification` (level-accurate,
    with explicit not-verified items) and `## Install`.
+6. `npm publish --access public`, then verify `npm view @flyer103/dsh-kian version` and a
+   clean-room `npm install @flyer103/dsh-kian` in a temp directory (the registry's
+   packument is the source of truth for installability, not the publish response).
 
 Release notes are written at release time; there is no changelog file.

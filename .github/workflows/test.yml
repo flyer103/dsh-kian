@@ -23,5 +23,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - name: Syntax check
         run: node --check lib/index.js && node --check lib/client.js && node --check scripts/install.mjs
+      # `node --test` auto-discovers `test/`; a directory argument is rejected
+      # by Node 24 ("Cannot find module .../test").
       - name: Unit tests
-        run: node --test test/
+        run: node --test

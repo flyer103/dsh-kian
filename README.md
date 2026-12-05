@@ -10,11 +10,21 @@ renderer.
 [![Release](https://img.shields.io/github/v/release/flyer103/dsh-kian)](https://github.com/flyer103/dsh-kian/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+## Related repositories
+
+- [`flyer103/kian-runtime`](https://github.com/flyer103/kian-runtime) — the kian
+  server: the DSH channel contract (`design/CHANNEL-DSH.md`), the decision record
+  (`design/decisions/ADR-133-dsh-transport-out-of-tree.md`) and the runbook
+  (`docs/runbook-dsh-kian.md`).
+- [`flyer103/kian-ext`](https://github.com/flyer103/kian-ext) — the transport: the Mac
+  daemon `crates/kian-ext-dsh-bridge` and the channel adapter
+  `crates/kian-ext-dsh-channel` that runs inside `kian-ext-host serve`.
+
 ## Requirements
 
 - DSH Desktop with a profile whose `webServer` service is available (the panel is a
   client bundle plus four host routes).
-- A running kian bridge (see `kian-runtime/design/CHANNEL-DSH.md` §3.2) listening on a
+- A running kian bridge (see [`design/CHANNEL-DSH.md`](https://github.com/flyer103/kian-runtime/blob/main/design/CHANNEL-DSH.md) §3.2) listening on a
   loopback address, e.g. `http://127.0.0.1:7421`.
 - A bridge token file readable only by the current user (mode `0600`).
 
@@ -110,7 +120,7 @@ their `protocol` field and rows unchanged; transport failures become
 ## Tests
 
 ```bash
-npm test        # node --test test/
+npm test        # node --test (auto-discovers test/)
 npm run check   # node --check lib/index.js && node --check lib/client.js
 ```
 
