@@ -1,0 +1,192 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+const SOURCE = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+
+function makeReactStub() {
+  return {
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props ?? {}), children: children.length === 0 ? undefined : children } }
+    },
+    useState(initial) {
+      return [typeof initial === 'function' ? initial() : initial, () => {}]
+    },
+    useEffect() {},
+    useLayoutEffect() {},
+    useRef(value) {
+      return { current: value }
+    },
+    useCallback(fn) {
+      return fn
+    },
+    useMemo(fn) {
+      return fn()
+    },
+    Fragment: 'Fragment'
+  }
+}
+
+function loadBundle() {
+  let entry = null
+  const appended = []
+  const documentStub = {
+    createElement() {
+      return { dataset: {}, textContent: '', remove() {} }
+    },
+    head: {
+      append(node) {
+        appended.push(node)
+      }
+    }
+  }
+  const windowStub = {
+    __ModuleLoader__: {
+      load(value) {
+        entry = value
+      }
+    }
+  }
+  class AbortControllerStub {
+    constructor() {
+      this.signal = {}
+    }
+    abort() {}
+  }
+  const run = new Function('window', 'document', 'fetch', 'AbortController', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', SOURCE)
+  run(windowStub, documentStub, () => Promise.reject(new Error('fetch disabled in tests')), AbortControllerStub, setInterval, clearInterval, setTimeout, clearTimeout)
+  assert.ok(entry !== null, 'window.__ModuleLoader__.load was not called')
+  assert.equal(entry.id, '@flyer103/dsh-kian')
+  const requireStub = (name) => {
+    if (name === 'react') return makeReactStub()
+    if (name === '@deepseek-ai/dsh-client-ui-primitives') return {}
+    throw new Error('unexpected require: ' + name)
+  }
+  return { exports: entry.factory(requireStub), appended }
+}
+
+const bundle = loadBundle()
+const kian = bundle.exports
+
+function makeClientContext() {
+  const effects = []
+  const injected = []
+  const registrations = []
+  const tabTypes = []
+  const closeHandlers = []
+  const context = {
+    effect(fn, label) {
+      effects.push(label)
+      fn()
+      return () => {}
+    },
+    locale: {
+      bind() {
+        return (key) => key
+      },
+      register() {
+        return () => {}
+      }
+    },
+    slots: {
+      inject(name, callback) {
+        injected.push(name)
+        callback()
+        return () => {}
+      },
+      register(options, component) {
+        registrations.push({ options, component })
+        return () => {}
+      }
+    },
+    sidebarRightTabs: {
+      register(options) {
+        tabTypes.push(options)
+        return () => {}
+      }
+    },
+    sidebarRight: {
+      registerCloseHandler(kind, handler) {
+        closeHandlers.push({ kind, handler })
+        return () => {}
+      }
+    }
+  }
+  return { context, effects, injected, registrations, tabTypes, closeHandlers }
+}
+test('the bundle registers the package id and exposes its helpers', () => {
+  assert.equal(kian.name, 'dsh-kian')
+  assert.deepEqual(kian.inject, ['slots', 'sidebarRightTabs', 'locale', 'sidebarRight'])
+  assert.equal(typeof kian.apply, 'function')
+  assert.equal(kian.PANEL_ID, 'kian')
+  assert.equal(kian.TAB_KIND, 'kian')
+})
+
+test('mergeRows dedupes by seq and keeps seq order', () => {
+  const merged = kian.mergeRows([{ seq: 3, text: 'c' }, { seq: 1, text: 'a' }], [{ seq: 2, text: 'b' }, { seq: 3, text: 'c2' }])
+  assert.deepEqual(merged.map((row) => row.seq), [1, 2, 3])
+  assert.equal(merged[2].text, 'c2')
+  assert.deepEqual(kian.mergeRows(undefined, []), [])
+})
+
+test('createSseParser splits frames across chunk boundaries', () => {
+  const parser = kian.createSseParser()
+  assert.deepEqual(parser.push('id: 3'), [])
+  const frames = parser.push(String.fromCharCode(10) + 'data: {one}' + String.fromCharCode(10, 10) + 'event: gap' + String.fromCharCode(10) + 'data: {two}' + String.fromCharCode(10, 10))
+  assert.deepEqual(frames, [{ id: '3', event: null, data: '{one}' }, { id: null, event: 'gap', data: '{two}' }])
+  assert.deepEqual(parser.push(': ping' + String.fromCharCode(10, 10)), [])
+})
+
+test('editorKeyAction keeps IME and Shift+Enter out of the submit path', () => {
+  assert.equal(kian.editorKeyAction({ key: 'Enter' }), 'submit')
+  assert.equal(kian.editorKeyAction({ key: 'Enter', shiftKey: true }), 'newline')
+  assert.equal(kian.editorKeyAction({ key: 'Enter', nativeEvent: { isComposing: true } }), 'ignore')
+  assert.equal(kian.editorKeyAction({ key: 'Enter', keyCode: 229 }), 'ignore')
+  assert.equal(kian.editorKeyAction({ key: 'a' }), 'ignore')
+  assert.equal(kian.editorKeyAction(null), 'ignore')
+})
+
+test('apiPath builds the query string', () => {
+  assert.equal(kian.apiPath('/dsh-kian/api/history', { since_seq: 0, limit: 200 }), '/dsh-kian/api/history?since_seq=0&limit=200')
+  assert.equal(kian.apiPath('/dsh-kian/api/health'), '/dsh-kian/api/health')
+  assert.equal(kian.apiPath('/x', { skip: undefined }), '/x')
+})
+
+test('formatTime and makeClientId stay defensive', () => {
+  assert.equal(kian.formatTime(undefined), '')
+  assert.equal(typeof kian.formatTime(0), 'string')
+  const first = kian.makeClientId()
+  const second = kian.makeClientId()
+  assert.equal(typeof first, 'string')
+  assert.ok(first.length > 0)
+  assert.notEqual(first, second)
+})
+
+test('apply mounts one conversation as both a main panel and a right-sidebar tab', () => {
+  const built = makeClientContext()
+  kian.apply(built.context)
+  assert.deepEqual(built.injected, ['main', 'sidebar.panellist', 'sidebar.right.pane.tab', 'sidebar.right.pane.tab.title'])
+  assert.deepEqual(built.effects, [
+    'dsh-kian: copy',
+    'dsh-kian: panel stylesheet',
+    'dsh-kian: panel runtime',
+    'dsh-kian: main panel',
+    'dsh-kian: sidebar entry',
+    'dsh-kian: sidebar tab type',
+    'dsh-kian: sidebar tab body',
+    'dsh-kian: sidebar tab title',
+    'dsh-kian: sidebar tab close'
+  ])
+  assert.equal(bundle.appended.length, 1)
+  const main = built.registrations.find((entry) => entry.options.name === 'main')
+  assert.ok(main)
+  assert.equal(main.options.key, 'kian')
+  const pane = built.registrations.find((entry) => entry.options.name === 'sidebar.panellist')
+  assert.equal(pane.options.id, 'kian')
+  assert.equal(pane.options.order, 1)
+  assert.equal(built.tabTypes.length, 1)
+  assert.equal(built.tabTypes[0].id, '@flyer103/dsh-kian')
+  assert.equal(built.tabTypes[0].kind, 'kian')
+  assert.equal(built.tabTypes[0].keepMounted, true)
+  assert.equal(built.closeHandlers[0].kind, 'kian')
+})

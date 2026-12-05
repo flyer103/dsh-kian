@@ -1,0 +1,405 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  apply,
+  KianBridgeService,
+  ROUTES,
+  expandHomePath,
+  loadConfig,
+  parseBridgeUrl,
+  parseConfigText,
+  parseCountParam,
+  readTokenFile
+} from '../lib/index.js'
+
+const NL = String.fromCharCode(10)
+
+function makeResponse() {
+  const state = { status: 0, headers: null, chunks: [], ended: false }
+  const listeners = new Map()
+  const response = {
+    state,
+    writeHead(status, headers) {
+      state.status = status
+      state.headers = headers ?? {}
+      return response
+    },
+    write(chunk) {
+      state.chunks.push(String(chunk))
+      return true
+    },
+    end(chunk) {
+      if (chunk !== undefined) state.chunks.push(String(chunk))
+      state.ended = true
+    },
+    on(event, listener) {
+      listeners.set(event, listener)
+      return response
+    },
+    off(event) {
+      listeners.delete(event)
+      return response
+    },
+    emit(event) {
+      const listener = listeners.get(event)
+      if (typeof listener === 'function') listener()
+    },
+    get headersSent() {
+      return state.status !== 0
+    },
+    body() {
+      return state.chunks.join('')
+    },
+    json() {
+      return JSON.parse(response.body())
+    }
+  }
+  return response
+}
+
+function makeRequest(settings) {
+  const options = settings ?? {}
+  const headers = { host: '127.0.0.1:49300', 'x-dsh-kian': '1', ...(options.headers ?? {}) }
+  const listeners = new Map()
+  const request = {
+    method: options.method ?? 'GET',
+    url: options.url ?? '/',
+    headers,
+    on(event, listener) {
+      listeners.set(event, listener)
+      return request
+    },
+    off() {
+      return request
+    },
+    emit(event) {
+      const listener = listeners.get(event)
+      if (typeof listener === 'function') listener()
+    },
+    async *[Symbol.asyncIterator]() {
+      if (options.body !== undefined) yield Buffer.from(options.body)
+    }
+  }
+  return request
+}
+async function startFakeBridge(handler) {
+  const requests = []
+  const server = createServer(async (request, response) => {
+    let body = ''
+    for await (const chunk of request) body += chunk
+    const record = { method: request.method, url: request.url, headers: request.headers, body }
+    requests.push(record)
+    try {
+      await handler(record, response)
+    } catch (error) {
+      response.writeHead(500, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ error: String(error) }))
+    }
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+  return {
+    url: 'http://127.0.0.1:' + port,
+    requests,
+    close() {
+      return new Promise((resolve) => server.close(resolve))
+    }
+  }
+}
+
+function sendBridgeJson(response, status, value) {
+  const body = JSON.stringify(value)
+  response.writeHead(status, { 'content-type': 'application/json' })
+  response.end(body)
+}
+
+async function makeConfigDirectory(settings) {
+  const options = settings ?? {}
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-kian-test-'))
+  const tokenFile = join(directory, 'dsh-bridge.token')
+  await writeFile(tokenFile, (options.token ?? 'test-token') + NL)
+  await chmod(tokenFile, options.tokenMode ?? 0o600)
+  const configFile = join(directory, 'dsh-kian.json')
+  await writeFile(configFile, JSON.stringify({ bridge_url: options.bridgeUrl, token_file: tokenFile }))
+  return {
+    directory,
+    tokenFile,
+    configFile,
+    cleanup() {
+      return rm(directory, { recursive: true, force: true })
+    }
+  }
+}
+
+function makeService(options) {
+  const warnings = []
+  const infos = []
+  const logger = {
+    warn(message) { warnings.push(String(message)) },
+    info(message) { infos.push(String(message)) },
+    error() {}
+  }
+  const service = new KianBridgeService({ logger, heartbeatMs: 40, retryDelayMs: 5, streamIdleMs: 5, ...(options ?? {}) })
+  service.load()
+  return { service, logger, warnings, infos }
+}
+
+function routeOf(service, path) {
+  const route = service.routes().find((entry) => entry.path === path)
+  assert.ok(route, 'route missing: ' + path)
+  return route
+}
+
+async function call(service, path, request) {
+  const response = makeResponse()
+  await routeOf(service, path).handler(request, response)
+  return response
+}
+
+async function waitFor(predicate, timeoutMs) {
+  const limit = timeoutMs ?? 2000
+  const started = Date.now()
+  while (!predicate()) {
+    if (Date.now() - started > limit) throw new Error('waitFor timed out')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+test('parseBridgeUrl only accepts a loopback http(s) origin', () => {
+  assert.equal(parseBridgeUrl('http://127.0.0.1:7421').port, '7421')
+  assert.equal(parseBridgeUrl('http://localhost:7421').hostname, 'localhost')
+  assert.throws(() => parseBridgeUrl('http://10.0.0.5:7421'), /loopback/)
+  assert.throws(() => parseBridgeUrl('file:///tmp/socket'), /http or https/)
+  assert.throws(() => parseBridgeUrl(''), /non-empty/)
+})
+
+test('parseConfigText requires bridge_url and token_file', () => {
+  const config = parseConfigText(JSON.stringify({ bridge_url: 'http://127.0.0.1:7421', token_file: '~/.config/kian/token' }))
+  assert.equal(config.bridgeUrl.hostname, '127.0.0.1')
+  assert.ok(config.tokenFile.endsWith('/.config/kian/token'))
+  assert.throws(() => parseConfigText('not json'), /valid JSON/)
+  assert.throws(() => parseConfigText('[]'), /JSON object/)
+  assert.throws(() => parseConfigText(JSON.stringify({ bridge_url: 'http://127.0.0.1:7421' })), /token_file/)
+})
+
+test('readTokenFile enforces a 0600 token file', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-kian-token-'))
+  try {
+    const tokenFile = join(directory, 'token')
+    await writeFile(tokenFile, 'secret' + NL)
+    await chmod(tokenFile, 0o600)
+    assert.equal(readTokenFile(tokenFile), 'secret')
+    await chmod(tokenFile, 0o644)
+    assert.throws(() => readTokenFile(tokenFile), /chmod 600/)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('loadConfig names a missing config file and never a token', () => {
+  const missing = join(tmpdir(), 'dsh-kian-missing-' + Date.now() + '.json')
+  const result = loadConfig(missing)
+  assert.equal(result.ok, false)
+  assert.ok(result.message.includes(missing))
+})
+
+test('parseCountParam rejects non-numeric and unsafe values', () => {
+  assert.deepEqual(parseCountParam('7', 0), { ok: true, value: 7 })
+  assert.deepEqual(parseCountParam(null, 200), { ok: true, value: 200 })
+  assert.equal(parseCountParam('x', 0).ok, false)
+  assert.equal(parseCountParam('9007199254740993', 0).ok, false)
+})
+
+test('apply registers the four exact routes and a cleanup effect', async () => {
+  const bridge = await startFakeBridge((record, response) => sendBridgeJson(response, 200, { protocol: 1 }))
+  const config = await makeConfigDirectory({ bridgeUrl: bridge.url })
+  const routes = []
+  const effects = []
+  const ctx = {
+    logger: { warn() {}, info() {} },
+    webServer: {
+      register(route) {
+        routes.push(route)
+        return () => {}
+      }
+    },
+    effect(fn, label) {
+      effects.push(label)
+      fn()
+    }
+  }
+  const previous = process.env.KIAN_DSH_CONFIG
+  process.env.KIAN_DSH_CONFIG = config.configFile
+  try {
+    apply(ctx)
+  } finally {
+    if (previous === undefined) delete process.env.KIAN_DSH_CONFIG
+    else process.env.KIAN_DSH_CONFIG = previous
+  }
+  try {
+    assert.deepEqual(routes.map((route) => route.path), [ROUTES.health, ROUTES.history, ROUTES.stream, ROUTES.send])
+    assert.ok(routes.every((route) => route.kind === 'exact'))
+    assert.deepEqual(effects, ['dsh-kian: routes'])
+  } finally {
+    await bridge.close()
+    await config.cleanup()
+  }
+})
+async function startService(bridge) {
+  const config = await makeConfigDirectory({ bridgeUrl: bridge.url })
+  const built = makeService({ env: { KIAN_DSH_CONFIG: config.configFile } })
+  return { ...built, config }
+}
+
+test('the guard rejects a missing header, a foreign Origin and a non-JSON POST', async () => {
+  const bridge = await startFakeBridge((record, response) => sendBridgeJson(response, 200, { protocol: 1, ok: true }))
+  const { service, config, warnings } = await startService(bridge)
+  try {
+    let response = await call(service, ROUTES.health, makeRequest({ url: ROUTES.health, headers: { 'x-dsh-kian': undefined } }))
+    assert.equal(response.state.status, 403)
+    assert.equal(response.json().code, 'forbidden')
+    response = await call(service, ROUTES.health, makeRequest({ url: ROUTES.health, headers: { origin: 'http://evil.example' } }))
+    assert.equal(response.state.status, 403)
+    assert.match(response.json().reason, /Origin/)
+    response = await call(service, ROUTES.health, makeRequest({ url: ROUTES.health, headers: { origin: 'http://127.0.0.1:49300' } }))
+    assert.equal(response.state.status, 200)
+    response = await call(service, ROUTES.send, makeRequest({ method: 'POST', url: ROUTES.send, headers: { 'content-type': 'text/plain' }, body: '{}' }))
+    assert.equal(response.state.status, 403)
+    const oversized = JSON.stringify({ text: 'a'.repeat(70000) })
+    response = await call(service, ROUTES.send, makeRequest({ method: 'POST', url: ROUTES.send, headers: { 'content-type': 'application/json' }, body: oversized }))
+    assert.equal(response.state.status, 403)
+    response = await call(service, ROUTES.send, makeRequest({ method: 'POST', url: ROUTES.send, headers: { 'content-type': 'application/json' }, body: 'not json' }))
+    assert.equal(response.state.status, 400)
+    assert.equal(response.json().code, 'bad_request')
+    assert.equal(warnings.filter((message) => message.includes('rejected request')).length, 1)
+  } finally {
+    await bridge.close()
+    await config.cleanup()
+  }
+})
+
+test('health and history proxy to the bridge with the bearer token', async () => {
+  const health = { protocol: 1, bridge_version: 'test-1', instance_id: 'i1', database: { ready: true, generation: 2, path: '/tmp/kian.db' } }
+  const updates = { protocol: 1, generation: 2, rows: [{ seq: 7, direction: 'out', conversation: 'main', text: 'hello from router', created_at_ms: 1000 }], next_seq: 8, has_more: false }
+  const bridge = await startFakeBridge((record, response) => {
+    if (record.url.startsWith('/v1/health')) sendBridgeJson(response, 200, health)
+    else sendBridgeJson(response, 200, updates)
+  })
+  const { service, config } = await startService(bridge)
+  try {
+    let response = await call(service, ROUTES.health, makeRequest({ url: ROUTES.health }))
+    assert.equal(response.state.status, 200)
+    assert.deepEqual(response.json(), health)
+    assert.equal(bridge.requests[0].headers.authorization, 'Bearer test-token')
+    response = await call(service, ROUTES.history, makeRequest({ url: ROUTES.history + '?since_seq=5&wait_ms=0&limit=50' }))
+    assert.equal(response.state.status, 200)
+    assert.deepEqual(response.json(), updates)
+    const target = new URL(bridge.requests[1].url, 'http://bridge')
+    assert.equal(target.pathname, '/v1/panel/updates')
+    assert.equal(target.searchParams.get('since_seq'), '5')
+    assert.equal(target.searchParams.get('limit'), '50')
+    assert.equal(target.searchParams.get('wait_ms'), '0')
+  } finally {
+    await bridge.close()
+    await config.cleanup()
+  }
+})
+
+test('send forwards text and client_id and passes the bridge envelope back', async () => {
+  const accepted = { protocol: 1, ok: true, event_id: 'e1', seq: 9, created_at_ms: 1200, deduplicated: false }
+  const bridge = await startFakeBridge((record, response) => sendBridgeJson(response, 200, accepted))
+  const { service, config } = await startService(bridge)
+  try {
+    let response = await call(service, ROUTES.send, makeRequest({ method: 'POST', url: ROUTES.send, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'hello', client_id: 'abc' }) }))
+    assert.equal(response.state.status, 200)
+    assert.deepEqual(response.json(), accepted)
+    assert.deepEqual(JSON.parse(bridge.requests[0].body), { protocol: 1, conversation: 'main', text: 'hello', client_id: 'abc' })
+    assert.equal(bridge.requests[0].method, 'POST')
+    response = await call(service, ROUTES.send, makeRequest({ method: 'POST', url: ROUTES.send, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'no id' }) }))
+    assert.deepEqual(JSON.parse(bridge.requests[1].body), { protocol: 1, conversation: 'main', text: 'no id' })
+    response = await call(service, ROUTES.send, makeRequest({ method: 'POST', url: ROUTES.send, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: '   ' }) }))
+    assert.equal(response.state.status, 400)
+  } finally {
+    await bridge.close()
+    await config.cleanup()
+  }
+})
+
+test('an unconfigured plugin answers plugin_misconfigured without a secret', async () => {
+  const missing = join(tmpdir(), 'dsh-kian-missing-' + Date.now() + '.json')
+  const { service, warnings } = makeService({ env: { KIAN_DSH_CONFIG: missing } })
+  const response = await call(service, ROUTES.health, makeRequest({ url: ROUTES.health }))
+  assert.equal(response.state.status, 503)
+  const value = response.json()
+  assert.equal(value.code, 'plugin_misconfigured')
+  assert.ok(value.message.includes(missing))
+  assert.equal(warnings.length, 1)
+})
+
+test('an unreachable bridge answers bridge_unavailable retry_safe', async () => {
+  const bridge = await startFakeBridge((record, response) => sendBridgeJson(response, 200, { protocol: 1 }))
+  const url = bridge.url
+  await bridge.close()
+  const config = await makeConfigDirectory({ bridgeUrl: url })
+  const { service } = makeService({ env: { KIAN_DSH_CONFIG: config.configFile } })
+  try {
+    const response = await call(service, ROUTES.health, makeRequest({ url: ROUTES.health }))
+    assert.equal(response.state.status, 503)
+    assert.equal(response.json().kind, 'bridge_unavailable')
+    assert.equal(response.json().retry_safe, true)
+  } finally {
+    await config.cleanup()
+  }
+})
+
+test('a bridge 401 envelope passes through unchanged', async () => {
+  const unauthorized = { protocol: 1, ok: false, kind: 'unauthorized', detail: 'bad token' }
+  const bridge = await startFakeBridge((record, response) => sendBridgeJson(response, 401, unauthorized))
+  const { service, config } = await startService(bridge)
+  try {
+    const response = await call(service, ROUTES.send, makeRequest({ method: 'POST', url: ROUTES.send, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'hi' }) }))
+    assert.equal(response.state.status, 401)
+    assert.deepEqual(response.json(), unauthorized)
+  } finally {
+    await bridge.close()
+    await config.cleanup()
+  }
+})
+test('the stream forwards rows as id/data frames with heartbeats', async () => {
+  const updates = {
+    protocol: 1,
+    generation: 1,
+    rows: [
+      { seq: 1, direction: 'out', conversation: 'main', text: 'first', created_at_ms: 1 },
+      { seq: 2, direction: 'in', conversation: 'main', text: 'second', created_at_ms: 2 }
+    ],
+    next_seq: 3,
+    has_more: false
+  }
+  const bridge = await startFakeBridge((record, response) => sendBridgeJson(response, 200, updates))
+  const { service, config } = await startService(bridge)
+  try {
+    const request = makeRequest({ url: ROUTES.stream + '?since_seq=0' })
+    const response = makeResponse()
+    const done = routeOf(service, ROUTES.stream).handler(request, response)
+    await waitFor(() => response.body().includes('id: 2'))
+    await waitFor(() => response.body().includes(': ping'))
+    request.emit('close')
+    await done
+    const body = response.body()
+    assert.equal(response.state.headers['content-type'], 'text/event-stream; charset=utf-8')
+    assert.match(body, /id: 1\ndata: \{"seq":1/)
+    assert.match(body, /id: 2\ndata: \{"seq":2/)
+    assert.equal(response.state.ended, true)
+    const firstFetch = new URL(bridge.requests[0].url, 'http://bridge')
+    assert.equal(firstFetch.pathname, '/v1/panel/updates')
+    assert.equal(firstFetch.searchParams.get('since_seq'), '0')
+  } finally {
+    await bridge.close()
+    await config.cleanup()
+  }
+})

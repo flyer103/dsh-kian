@@ -1,0 +1,120 @@
+# dsh-kian
+
+A Kian conversation panel for the DSH Web GUI. One conversation, two mount points:
+the central main panel (opened from the sidebar icon) and a right-sidebar tab. Both
+read and send through the host half's `/dsh-kian/api/*` routes, which proxy the local
+`kian` bridge. The bridge bearer token stays in the host process and never reaches the
+renderer.
+
+## Requirements
+
+- DSH Desktop with a profile whose `webServer` service is available (the panel is a
+  client bundle plus four host routes).
+- A running kian bridge (see `kian-runtime/design/CHANNEL-DSH.md` §3.2) listening on a
+  loopback address, e.g. `http://127.0.0.1:7421`.
+- A bridge token file readable only by the current user (mode `0600`).
+
+## Install
+
+```bash
+dsh plugin --profile desktop add /path/to/dsh-kian
+```
+
+Then restart DSH. The bundle patch in `cordis.patch.yml` inserts the plugin into the
+profile's layer stack, and `package.json` declares the client bundle and its platform
+(`web`).
+
+## Configuration
+
+`~/.config/kian/dsh-kian.json` (mode `0600`):
+
+```json
+{
+  "bridge_url": "http://127.0.0.1:7421",
+  "token_file": "~/.config/kian/dsh-bridge.token"
+}
+```
+
+`bridge_url` must point at the loopback interface. `token_file` is read at plugin
+startup, must have mode `0600`, and is never logged. When the file is missing, invalid,
+or the token is world-readable, the plugin's routes answer `503 plugin_misconfigured`,
+naming the offending file (never the secret) so the panel can show a fixable error.
+
+## Mounts
+
+- **Main panel**: contributes a keyed `main` slot entry (`kian`) and a
+  `sidebar.panellist` icon. Clicking the icon opens the panel through
+  `ctx.layout.selectPanel('kian')`.
+- **Right-sidebar tab**: registers the `kian` tab kind (`keepMounted`, multiple) and
+  its body and title seats under `sidebar.right.pane.tab`.
+
+Both mounts render the same conversation component (full width in the main panel,
+compact in the right tab). Each mount owns its own store and stream: a message sent in
+one mount shows up in the other within one stream interval. Rows are seq-ordered and
+deduped by `seq`.
+
+## Behaviour
+
+- User `in` rows and Router `out` rows render as bubbles; text keeps newlines
+  (`white-space: pre-wrap`) and each bubble carries a local timestamp.
+- History loads `GET /dsh-kian/api/history?since_seq=0&limit=200`, then
+  `GET /dsh-kian/api/stream?since_seq=<last>` serves SSE frames (`id: <seq>` plus a
+  JSON `data:` row) with a 15 s heartbeat comment.
+- The composer sends on Enter, inserts a newline on Shift+Enter, ignores Enter while
+  an IME composition is active, and disables sending for empty or in-flight text.
+- A failed send keeps the text and reuses the same `client_id` on retry, so the bridge
+  deduplicates a retried message.
+- A 10 s health poll drives an unreachable-bridge banner.
+- Scope: no editing, deleting, reactions, read receipts, typing indicators or
+  attachments.
+
+## Routes and guard
+
+| route | method | bridge call |
+| --- | --- | --- |
+| `/dsh-kian/api/health` | GET | `GET /v1/health` |
+| `/dsh-kian/api/history` | GET | `GET /v1/panel/updates` |
+| `/dsh-kian/api/stream` | GET (SSE) | `GET /v1/panel/updates` long-poll |
+| `/dsh-kian/api/send` | POST | `POST /v1/panel/send` |
+
+Plugin routes are not covered by DSH's own authentication, so every request must carry
+`x-dsh-kian: 1`; a POST must be `application/json` with a body of at most 64 KiB; and an
+`Origin` header, when present, must match `Host`. Failures answer `403 forbidden` and the
+host logs at most one rejection per minute. The bridge answers are passed through with
+their `protocol` field and rows unchanged; transport failures become
+`503 bridge_unavailable` with `retry_safe: true`.
+
+## Tests
+
+```bash
+npm test        # node --test test/
+npm run check   # node --check lib/index.js && node --check lib/client.js
+```
+
+The host suite starts a fake kian bridge on `127.0.0.1` and drives the real service
+through fake requests: config and token validation, route registration, the guard,
+proxying, error envelopes and the SSE stream. The client suite loads the real
+`lib/client.js` bundle with stub React and a stub module loader; it asserts the exported
+pure helpers and the apply-time registrations (both mounts).
+
+## Not verified
+
+This plugin has not been loaded into a real DSH build. Concretely unverified: whether
+the shipped DSH `0.2.2-rc.5` client accepts an external bundle that registers both a
+`main` panel and a right-sidebar tab; whether the Electron renderer sends an `Origin`
+header (or an opaque one) for same-origin `fetch`; and how the two mounts behave at
+scale with long histories. The tests above are unit/contract level only.
+
+## Layout
+
+| path | role |
+| --- | --- |
+| `lib/index.js` | host half: config and token loading, four routes, guard, bridge proxy, SSE |
+| `lib/client.js` | client half: hand-written `window.__ModuleLoader__` bundle (no build step) |
+| `cordis.patch.yml` | bundle patch inserting the plugin |
+| `test/host.test.mjs` | host contract tests (fake bridge, fake ctx) |
+| `test/client.test.mjs` | client bundle tests (stub React and module loader) |
+
+## License
+
+MIT
