@@ -164,12 +164,16 @@ panel, and stopping the bridge shows the unreachable banner, which clears when t
 bridge returns. Same-origin `fetch` from the renderer passes the plugin guard, so the
 renderer sends either no `Origin` header or a matching one.
 
-Still unverified: the worker badge has not been observed in a live window (no hover,
-keyboard focus or real board/tunnel-down transition has been exercised); neither mount
-has been run against a long (multi-thousand row) history; the typed `approve <code>`
-confirmation surface has not been exercised through the panel; the health-poll status
-fix in 0.1.2 has not been re-observed in a live window after a reload. The automated
-tests above are unit/contract level only.
+The worker badge was observed in the same live window: it showed `2 online` matching the
+kian board, switched to `workers unknown` when the `-L 7433` forward was stopped (chat kept
+rendering and sending), and returned to `2 online` when the forward came back. Across a
+serve restart the board stayed reachable and the observable change was
+`declaration_stale: true` flipping to `false`; no `0` was ever shown.
+
+Still unverified: the badge hover/focus member list (only the collapsed text is proven),
+a live `draining`/`offline` transition, neither mount against a long (multi-thousand row)
+history, the typed `approve <code>` confirmation surface, and the 0.1.2 health-poll status
+fix in a reloaded window. The automated tests above are unit/contract level only.
 
 ## Layout
 
