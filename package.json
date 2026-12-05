@@ -47,6 +47,10 @@
     "url": "https://github.com/flyer103"
   },
   "homepage": "https://github.com/flyer103/dsh-kian",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/flyer103/dsh-kian.git"
+  },
   "engines": {
     "node": ">=22"
   }

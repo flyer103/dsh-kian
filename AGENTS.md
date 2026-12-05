@@ -1,0 +1,74 @@
+# AGENTS.md (dsh-kian)
+
+Project-level instructions for this repository. The global ~/.agents/AGENTS.md still
+applies; this file only adds project-specific rules.
+
+## Commands
+
+```bash
+npm run check   # node --check for both halves (no build step, no bundler)
+npm test        # node --test test/
+```
+
+There is no build step and the plugin is dependency-free ESM. Do not add a bundler, a
+framework or runtime dependencies for a change that can be written by hand.
+
+## Repository shape
+
+| path | role |
+|---|---|
+| `lib/index.js` | host half: `webServer` exact routes `/dsh-kian/api/{health,history,stream,send}`, guard, bridge proxy, SSE |
+| `lib/client.js` | client half: hand-written `window.__ModuleLoader__` bundle (main panel + right-sidebar tab) |
+| `test/host.test.mjs` | host contract tests (fake bridge, fake ctx/req/res) |
+| `test/client.test.mjs` | client bundle tests (stub React and module loader) |
+| `scripts/install.mjs` | idempotent local installer (`dsh plugin add` + profile bundle bookkeeping) |
+| `dsh.plugin.json`, `cordis.patch.yml` | plugin metadata and the bundle patch row |
+
+The host proxy is the only place that reads the bridge token. The token must never
+reach the renderer, a log line, an error body or this repository.
+
+## DSH coupling
+
+- Recorded test target: DSH `0.2.2-rc.5`. The plugin has not been loaded into a real
+  DSH build yet; treat any claim about bundle loading, the client module seed or the
+  Electron `Origin` header as unverified until someone records a live run.
+- Plugin routes are not covered by DSH's own authentication. Every request must carry
+  `x-dsh-kian: 1`; a POST must be `application/json` with a body of at most 64 KiB;
+  and an `Origin` header, when present, must match `Host`.
+- The client bundle may only `require` modules in the shell's platform seed table
+  (`react`, `react/jsx-runtime`, `@deepseek-ai/dsh-client-ui-primitives`, ...). Do not import
+  `@deepseek-ai/*` packages from this repository.
+- Both mounts register through public client seams: `ctx.slots.inject('main')` +
+  `ctx.slots.register` + `ctx.layout.selectPanel` for the main panel and
+  `ctx.sidebarRightTabs.register` + `ctx.slots.inject('sidebar.right.pane.tab')` for the tab.
+
+## Bridge contract
+
+The transport contract lives in the kian-runtime repository: `design/CHANNEL-DSH.md`.
+The Mac daemon it talks to is `kian-ext-dsh-bridge` (kian-ext repository). This repo carries
+no wire semantics of its own: a route or frame change must update CHANNEL-DSH.md in the
+same change.
+
+## Verification expectations
+
+- Host changes: unit tests with the fake bridge and fake `ctx`/`req`/`res`.
+- Client changes: the suite loads the real `lib/client.js` with stub React; it verifies
+  pure helpers and registrations, not a browser.
+- UI changes require a manual smoke after restarting DSH: open both mounts, send, watch
+  the stream, force a bridge outage and check the banner, exercise IME and empty input.
+  Record what was actually run; do not describe `node --test` as end-to-end verification.
+- Keep README verification claims level-accurate.
+
+## Release process
+
+Conventions follow dsh-side-chat:
+
+1. Bump `version` in `package.json` and `dsh.plugin.json` together.
+2. Commit `chore: release X.Y.Z`.
+3. Create an annotated tag `vX.Y.Z` whose message is the release title.
+4. `git push origin main --follow-tags`.
+5. `gh release create vX.Y.Z --title "vX.Y.Z — <one-line title>" --notes-file <notes>`.
+   The body carries a summary, `## What changed`, `## Verification` (level-accurate,
+   with explicit not-verified items) and `## Install`.
+
+Release notes are written at release time; there is no changelog file.

@@ -6,6 +6,10 @@ read and send through the host half's `/dsh-kian/api/*` routes, which proxy the 
 `kian` bridge. The bridge bearer token stays in the host process and never reaches the
 renderer.
 
+[![CI](https://github.com/flyer103/dsh-kian/actions/workflows/test.yml/badge.svg)](https://github.com/flyer103/dsh-kian/actions/workflows/test.yml)
+[![Release](https://img.shields.io/github/v/release/flyer103/dsh-kian)](https://github.com/flyer103/dsh-kian/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 ## Requirements
 
 - DSH Desktop with a profile whose `webServer` service is available (the panel is a
@@ -17,12 +21,31 @@ renderer.
 ## Install
 
 ```bash
-dsh plugin --profile desktop add /path/to/dsh-kian
+# GitHub, default branch or a pinned tag
+dsh plugin --profile desktop add github:flyer103/dsh-kian
+dsh plugin --profile desktop add github:flyer103/dsh-kian#v0.1.0
+
+# local checkout (records a link: dependency)
+cd /path/to/dsh-kian
+dsh plugin --profile desktop add "$(pwd)"
+
+# or run the idempotent installer from a checkout
+node scripts/install.mjs --profile desktop
+node scripts/install.mjs --profile desktop --dry-run
 ```
 
-Then restart DSH. The bundle patch in `cordis.patch.yml` inserts the plugin into the
-profile's layer stack, and `package.json` declares the client bundle and its platform
-(`web`).
+Use the profile you actually run: `desktop` for the Desktop app, `web` for a web
+profile. `add` also appends the bundle to the profile's `dsh.profile.bundles`; you do
+not edit the profile's `cordis.patch.yml` by hand. Re-running is safe. Then **restart
+DSH**; the bundle patch in `cordis.patch.yml` inserts the plugin into the profile's
+layer stack, and `package.json` declares the client bundle and its platform (`web`).
+
+The panel is one end of the kian channel: the Mac daemon `kian-dsh-bridge` must be
+running with a 0600 token file, and the server side (`kian-ext-host serve` with the
+`type: dsh` channel) must be deployed. Setup and verification live in kian-runtime:
+[`docs/runbook-dsh-kian.md`](https://github.com/flyer103/kian-runtime/blob/main/docs/runbook-dsh-kian.md);
+the wire contract is
+[`design/CHANNEL-DSH.md`](https://github.com/flyer103/kian-runtime/blob/main/design/CHANNEL-DSH.md).
 
 ## Configuration
 
