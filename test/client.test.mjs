@@ -120,7 +120,7 @@ test('the bundle registers the package id and exposes its helpers', () => {
   assert.equal(typeof kian.apply, 'function')
   assert.equal(kian.PANEL_ID, 'kian')
   assert.equal(kian.TAB_KIND, 'kian')
-  for (const helper of ['summarizeWorkers', 'workerBadgeText', 'formatWorkerAge']) assert.equal(typeof kian[helper], 'function')
+  for (const helper of ['summarizeWorkers', 'workerBadgeText', 'workerBadgeTone', 'formatWorkerAge']) assert.equal(typeof kian[helper], 'function')
 })
 
 test('mergeRows dedupes by seq and keeps seq order', () => {
@@ -238,6 +238,19 @@ test('workerBadgeText reads unknown or no-workers instead of counts', () => {
   assert.equal(kian.workerBadgeText(mixed, t), '1 online · 1 draining')
   const drainingOnly = kian.summarizeWorkers({ now_ms: 1, workers: [{ id: 'b', state: 'draining' }] })
   assert.equal(kian.workerBadgeText(drainingOnly, t), '1 draining')
+})
+
+test('workerBadgeTone colours success, warning, idle and error honestly', () => {
+  const summarize = (workers) => kian.summarizeWorkers({ now_ms: 1, workers })
+  assert.equal(kian.workerBadgeTone(kian.summarizeWorkers(null)), 'unknown')
+  assert.equal(kian.workerBadgeTone(kian.summarizeWorkers(undefined)), 'unknown')
+  assert.equal(kian.workerBadgeTone(summarize([])), 'none')
+  assert.equal(kian.workerBadgeTone(summarize([{ id: 'a', state: 'online' }, { id: 'b', state: 'online' }])), 'online')
+  assert.equal(kian.workerBadgeTone(summarize([{ id: 'a', state: 'online' }, { id: 'b', state: 'offline' }])), 'partial')
+  assert.equal(kian.workerBadgeTone(summarize([{ id: 'a', state: 'offline' }, { id: 'b', state: 'offline' }])), 'offline')
+  assert.equal(kian.workerBadgeTone(summarize([{ id: 'a', state: 'online' }, { id: 'b', state: 'draining' }])), 'attention')
+  assert.equal(kian.workerBadgeTone(summarize([{ id: 'b', state: 'draining' }])), 'attention')
+  assert.equal(kian.workerBadgeTone(summarize([{ id: 'c', state: 'paused' }])), 'offline')
 })
 
 test('formatWorkerAge renders compact ages', () => {

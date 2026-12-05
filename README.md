@@ -110,11 +110,14 @@ deduped by `seq`.
 - A failed send keeps the text and reuses the same `client_id` on retry, so the bridge
   deduplicates a retried message.
 - A 10 s health poll drives an unreachable-bridge banner.
-- A worker badge in the status bar polls `/dsh-kian/api/workers` every 10 s. Hovering
-  or focusing it lists each known worker (id, live state, sample age from `now_ms`,
-  and a stale-declaration marker). While the proxy, the kian deployment or its tunnel
-  is down the badge reads `workers unknown` — never a zero count — and that failure
-  never changes the bridge status line.
+- A worker badge in the status bar polls `/dsh-kian/api/workers` every 10 s and colours
+  itself by board state: green when every worker is online, amber when a worker is
+  draining or the board is mixed, grey when no worker is online or none is known, and
+  red when the board cannot be read. Hovering or focusing it lists each known worker
+  (id, live state, sample age from `now_ms`, and a stale-declaration marker) in the same
+  colours. While the proxy, the kian deployment or its tunnel is down the badge reads
+  `workers unknown` in red — never a zero count — and that failure never changes the
+  bridge status line.
 - Scope: no editing, deleting, reactions, read receipts, typing indicators,
   attachments, or worker release/interrupt actions (the badge is display-only).
 
