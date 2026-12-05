@@ -120,6 +120,7 @@ test('the bundle registers the package id and exposes its helpers', () => {
   assert.equal(typeof kian.apply, 'function')
   assert.equal(kian.PANEL_ID, 'kian')
   assert.equal(kian.TAB_KIND, 'kian')
+  for (const helper of ['summarizeWorkers', 'workerBadgeText', 'formatWorkerAge']) assert.equal(typeof kian[helper], 'function')
 })
 
 test('mergeRows dedupes by seq and keeps seq order', () => {
@@ -189,4 +190,63 @@ test('apply mounts one conversation as both a main panel and a right-sidebar tab
   assert.equal(built.tabTypes[0].kind, 'kian')
   assert.equal(built.tabTypes[0].keepMounted, true)
   assert.equal(built.closeHandlers[0].kind, 'kian')
+})
+
+test('summarizeWorkers is unknown until a live board arrives', () => {
+  for (const value of [null, undefined, {}, { workers: null }, { rows: [] }]) {
+    const summary = kian.summarizeWorkers(value)
+    assert.equal(summary.known, false)
+    assert.equal(summary.online, null)
+    assert.equal(summary.draining, null)
+    assert.equal(summary.total, null)
+    assert.deepEqual(summary.rows, [])
+  }
+})
+
+test('summarizeWorkers counts states and derives age from now_ms', () => {
+  const summary = kian.summarizeWorkers({
+    view: 'live',
+    now_ms: 100000,
+    offline_after_ms: 90000,
+    workers: [
+      { id: 'mac-mini', state: 'online', last_seen_ms: 95000, declaration_stale: false },
+      { id: 'vps', state: 'draining', last_seen_ms: 40000, declaration_stale: true },
+      { id: 'old', state: 'offline', last_seen_ms: 500 },
+      { id: 'weird', state: 'paused' }
+    ]
+  })
+  assert.equal(summary.known, true)
+  assert.equal(summary.total, 4)
+  assert.equal(summary.online, 1)
+  assert.equal(summary.draining, 1)
+  assert.equal(summary.offline, 1)
+  assert.deepEqual(summary.rows.map((row) => [row.id, row.state, row.age_ms, row.declaration_stale]), [
+    ['mac-mini', 'online', 5000, false],
+    ['vps', 'draining', 60000, true],
+    ['old', 'offline', 99500, false],
+    ['weird', 'unknown', null, false]
+  ])
+})
+
+test('workerBadgeText reads unknown or no-workers instead of counts', () => {
+  const t = (key) => ({ 'workers.unknown': 'unknown', 'workers.none': 'none', 'workers.onlineWord': 'online', 'workers.drainingWord': 'draining' })[key] ?? key
+  assert.equal(kian.workerBadgeText(kian.summarizeWorkers(null), t), 'unknown')
+  assert.equal(kian.workerBadgeText(kian.summarizeWorkers({ now_ms: 1, workers: [] }), t), 'none')
+  const one = kian.summarizeWorkers({ now_ms: 1, workers: [{ id: 'a', state: 'online' }] })
+  assert.equal(kian.workerBadgeText(one, t), '1 online')
+  const mixed = kian.summarizeWorkers({ now_ms: 1, workers: [{ id: 'a', state: 'online' }, { id: 'b', state: 'draining' }] })
+  assert.equal(kian.workerBadgeText(mixed, t), '1 online · 1 draining')
+  const drainingOnly = kian.summarizeWorkers({ now_ms: 1, workers: [{ id: 'b', state: 'draining' }] })
+  assert.equal(kian.workerBadgeText(drainingOnly, t), '1 draining')
+})
+
+test('formatWorkerAge renders compact ages', () => {
+  assert.equal(kian.formatWorkerAge(null), '')
+  assert.equal(kian.formatWorkerAge(undefined), '')
+  assert.equal(kian.formatWorkerAge(-1), '')
+  assert.equal(kian.formatWorkerAge(900), '0s')
+  assert.equal(kian.formatWorkerAge(42000), '42s')
+  assert.equal(kian.formatWorkerAge(300000), '5m')
+  assert.equal(kian.formatWorkerAge(7200000), '2h')
+  assert.equal(kian.formatWorkerAge(172800000), '2d')
 })

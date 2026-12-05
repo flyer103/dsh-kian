@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  DEFAULT_KIAN_URL,
   apply,
   KianBridgeService,
   ROUTES,
@@ -14,6 +15,7 @@ import {
   parseBridgeUrl,
   parseConfigText,
   parseCountParam,
+  parseKianUrl,
   readTokenFile
 } from '../lib/index.js'
 
@@ -125,7 +127,9 @@ async function makeConfigDirectory(settings) {
   await writeFile(tokenFile, (options.token ?? 'test-token') + NL)
   await chmod(tokenFile, options.tokenMode ?? 0o600)
   const configFile = join(directory, 'dsh-kian.json')
-  await writeFile(configFile, JSON.stringify({ bridge_url: options.bridgeUrl, token_file: tokenFile }))
+  const raw = { bridge_url: options.bridgeUrl, token_file: tokenFile }
+  if (options.kianUrl !== undefined) raw.kian_url = options.kianUrl
+  await writeFile(configFile, JSON.stringify(raw))
   return {
     directory,
     tokenFile,
@@ -186,6 +190,16 @@ test('parseConfigText requires bridge_url and token_file', () => {
   assert.throws(() => parseConfigText(JSON.stringify({ bridge_url: 'http://127.0.0.1:7421' })), /token_file/)
 })
 
+test('kian_url defaults to the loopback 7433 forward and is loopback-only', () => {
+  const defaults = parseConfigText(JSON.stringify({ bridge_url: 'http://127.0.0.1:7421', token_file: '~/.config/kian/token' }))
+  assert.equal(defaults.kianUrl.href, DEFAULT_KIAN_URL + '/')
+  const explicit = parseConfigText(JSON.stringify({ bridge_url: 'http://127.0.0.1:7421', token_file: '~/.config/kian/token', kian_url: 'http://localhost:7500' }))
+  assert.equal(explicit.kianUrl.port, '7500')
+  assert.equal(parseKianUrl(undefined).href, DEFAULT_KIAN_URL + '/')
+  assert.throws(() => parseKianUrl('http://10.0.0.5:7433'), /kian_url must point at the loopback/)
+  assert.throws(() => parseKianUrl('file:///tmp/kian.sock'), /kian_url must use http or https/)
+})
+
 test('readTokenFile enforces a 0600 token file', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-kian-token-'))
   try {
@@ -214,7 +228,7 @@ test('parseCountParam rejects non-numeric and unsafe values', () => {
   assert.equal(parseCountParam('9007199254740993', 0).ok, false)
 })
 
-test('apply registers the four exact routes and a cleanup effect', async () => {
+test('apply registers the five exact routes and a cleanup effect', async () => {
   const bridge = await startFakeBridge((record, response) => sendBridgeJson(response, 200, { protocol: 1 }))
   const config = await makeConfigDirectory({ bridgeUrl: bridge.url })
   const routes = []
@@ -241,7 +255,7 @@ test('apply registers the four exact routes and a cleanup effect', async () => {
     else process.env.KIAN_DSH_CONFIG = previous
   }
   try {
-    assert.deepEqual(routes.map((route) => route.path), [ROUTES.health, ROUTES.history, ROUTES.stream, ROUTES.send])
+    assert.deepEqual(routes.map((route) => route.path), [ROUTES.health, ROUTES.history, ROUTES.stream, ROUTES.send, ROUTES.workers])
     assert.ok(routes.every((route) => route.kind === 'exact'))
     assert.deepEqual(effects, ['dsh-kian: routes'])
   } finally {
@@ -400,6 +414,102 @@ test('the stream forwards rows as id/data frames with heartbeats', async () => {
     assert.equal(firstFetch.searchParams.get('since_seq'), '0')
   } finally {
     await bridge.close()
+    await config.cleanup()
+  }
+})
+
+async function startWorkersService(handler, options) {
+  const kian = await startFakeBridge(handler)
+  const config = await makeConfigDirectory({ bridgeUrl: 'http://127.0.0.1:1', kianUrl: kian.url, ...(options ?? {}) })
+  const built = makeService({ env: { KIAN_DSH_CONFIG: config.configFile } })
+  return { ...built, kian, config }
+}
+
+test('workers passes the live board through with no bridge token', async () => {
+  const board = {
+    view: 'live',
+    now_ms: 1796473571310,
+    offline_after_ms: 90000,
+    workers: [{ id: 'mac-mini', state: 'online', last_seen_ms: 1796473571290, protocol_version: 7, description: 'macOS worker', capabilities: ['exec'], agents: [{ name: 'dsh' }], declaration_stale: false }]
+  }
+  const { service, kian, config } = await startWorkersService((record, response) => sendBridgeJson(response, 200, board))
+  try {
+    let response = await call(service, ROUTES.workers, makeRequest({ url: ROUTES.workers, headers: { 'x-dsh-kian': undefined } }))
+    assert.equal(response.state.status, 403)
+    assert.equal(response.json().code, 'forbidden')
+    assert.equal(kian.requests.length, 0)
+    response = await call(service, ROUTES.workers, makeRequest({ url: ROUTES.workers }))
+    assert.equal(response.state.status, 200)
+    assert.equal(response.state.headers['content-type'], 'application/json; charset=utf-8')
+    assert.equal(response.state.headers['cache-control'], 'no-store')
+    assert.equal(response.body(), JSON.stringify(board))
+    assert.equal(kian.requests.length, 1)
+    assert.equal(kian.requests[0].method, 'GET')
+    assert.equal(kian.requests[0].url, '/workers')
+    assert.equal(kian.requests[0].headers.authorization, undefined)
+    assert.equal(kian.requests[0].headers.accept, 'application/json')
+  } finally {
+    await kian.close()
+    await config.cleanup()
+  }
+})
+
+test('workers maps upstream 404 and 503 to workers_unavailable without echoing the body', async () => {
+  let calls = 0
+  const { service, kian, config } = await startWorkersService((record, response) => {
+    calls += 1
+    sendBridgeJson(response, calls === 1 ? 404 : 503, { error: 'upstream-body-marker' })
+  })
+  try {
+    for (const status of [404, 503]) {
+      const response = await call(service, ROUTES.workers, makeRequest({ url: ROUTES.workers }))
+      assert.equal(response.state.status, 503)
+      const value = response.json()
+      assert.equal(value.error.kind, 'workers_unavailable')
+      assert.equal(value.error.retry_safe, true)
+      assert.match(value.error.message, new RegExp('HTTP ' + status))
+      assert.equal(response.body().includes('upstream-body-marker'), false)
+    }
+  } finally {
+    await kian.close()
+    await config.cleanup()
+  }
+})
+
+test('workers answers workers_unavailable when kian_url is unreachable', async () => {
+  const kian = await startFakeBridge((record, response) => sendBridgeJson(response, 200, {}))
+  const url = kian.url
+  await kian.close()
+  const config = await makeConfigDirectory({ bridgeUrl: 'http://127.0.0.1:1', kianUrl: url })
+  const { service } = makeService({ env: { KIAN_DSH_CONFIG: config.configFile } })
+  try {
+    const response = await call(service, ROUTES.workers, makeRequest({ url: ROUTES.workers }))
+    assert.equal(response.state.status, 503)
+    const value = response.json()
+    assert.equal(value.error.kind, 'workers_unavailable')
+    assert.equal(value.error.retry_safe, true)
+    assert.match(value.error.message, /unreachable/)
+  } finally {
+    await config.cleanup()
+  }
+})
+
+test('workers does not depend on the bridge token', async () => {
+  const board = { view: 'live', now_ms: 5, offline_after_ms: 90000, workers: [] }
+  const kian = await startFakeBridge((record, response) => sendBridgeJson(response, 200, board))
+  const config = await makeConfigDirectory({ bridgeUrl: 'http://127.0.0.1:1', kianUrl: kian.url })
+  await rm(config.tokenFile)
+  const { service } = makeService({ env: { KIAN_DSH_CONFIG: config.configFile } })
+  try {
+    assert.equal(service.config, null)
+    let response = await call(service, ROUTES.health, makeRequest({ url: ROUTES.health }))
+    assert.equal(response.state.status, 503)
+    assert.equal(response.json().code, 'plugin_misconfigured')
+    response = await call(service, ROUTES.workers, makeRequest({ url: ROUTES.workers }))
+    assert.equal(response.state.status, 200)
+    assert.equal(response.body(), JSON.stringify(board))
+  } finally {
+    await kian.close()
     await config.cleanup()
   }
 })

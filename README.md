@@ -1,6 +1,7 @@
 # dsh-kian
 
-A Kian conversation panel for the DSH Web GUI. One conversation, two mount points:
+A Kian conversation panel for the DSH Web GUI. One conversation, two mount points
+(plus a display-only worker badge):
 the central main panel (opened from the sidebar icon) and a right-sidebar tab. Both
 read and send through the host half's `/dsh-kian/api/*` routes, which proxy the local
 `kian` bridge. The bridge bearer token stays in the host process and never reaches the
@@ -24,7 +25,7 @@ renderer.
 ## Requirements
 
 - DSH Desktop with a profile whose `webServer` service is available (the panel is a
-  client bundle plus four host routes).
+  client bundle plus five host routes).
 - A running kian bridge (see [`design/CHANNEL-DSH.md`](https://github.com/flyer103/kian-runtime/blob/main/design/CHANNEL-DSH.md) §3.2) listening on a
   loopback address, e.g. `http://127.0.0.1:7421`.
 - A bridge token file readable only by the current user (mode `0600`).
@@ -68,7 +69,8 @@ the wire contract is
 ```json
 {
   "bridge_url": "http://127.0.0.1:7421",
-  "token_file": "~/.config/kian/dsh-bridge.token"
+  "token_file": "~/.config/kian/dsh-bridge.token",
+  "kian_url": "http://127.0.0.1:7433"
 }
 ```
 
@@ -76,6 +78,12 @@ the wire contract is
 startup, must have mode `0600`, and is never logged. When the file is missing, invalid,
 or the token is world-readable, the plugin's routes answer `503 plugin_misconfigured`,
 naming the offending file (never the secret) so the panel can show a fixable error.
+
+`kian_url` is optional and defaults to `http://127.0.0.1:7433`, the second SSH
+forward to the kian deployment's read-only live worker board (`GET /workers`). It
+must also point at the loopback interface and carries no bridge token: the `workers`
+route keeps working even while the bridge token is unreadable, and its failures never
+touch the bridge status line.
 
 ## Mounts
 
@@ -102,8 +110,13 @@ deduped by `seq`.
 - A failed send keeps the text and reuses the same `client_id` on retry, so the bridge
   deduplicates a retried message.
 - A 10 s health poll drives an unreachable-bridge banner.
-- Scope: no editing, deleting, reactions, read receipts, typing indicators or
-  attachments.
+- A worker badge in the status bar polls `/dsh-kian/api/workers` every 10 s. Hovering
+  or focusing it lists each known worker (id, live state, sample age from `now_ms`,
+  and a stale-declaration marker). While the proxy, the kian deployment or its tunnel
+  is down the badge reads `workers unknown` — never a zero count — and that failure
+  never changes the bridge status line.
+- Scope: no editing, deleting, reactions, read receipts, typing indicators,
+  attachments, or worker release/interrupt actions (the badge is display-only).
 
 ## Routes and guard
 
@@ -113,13 +126,18 @@ deduped by `seq`.
 | `/dsh-kian/api/history` | GET | `GET /v1/panel/updates` |
 | `/dsh-kian/api/stream` | GET (SSE) | `GET /v1/panel/updates` long-poll |
 | `/dsh-kian/api/send` | POST | `POST /v1/panel/send` |
+| `/dsh-kian/api/workers` | GET | `GET /workers` (kian deployment, no bridge token) |
 
 Plugin routes are not covered by DSH's own authentication, so every request must carry
 `x-dsh-kian: 1`; a POST must be `application/json` with a body of at most 64 KiB; and an
 `Origin` header, when present, must match `Host`. Failures answer `403 forbidden` and the
 host logs at most one rejection per minute. The bridge answers are passed through with
 their `protocol` field and rows unchanged; transport failures become
-`503 bridge_unavailable` with `retry_safe: true`.
+`503 bridge_unavailable` with `retry_safe: true`. The `workers` route passes a 200
+board through verbatim and answers `503` with
+`{"error":{"kind":"workers_unavailable","message":...,"retry_safe":true}}` for a
+kernel 404 (no `superagent:` bundle), a kernel 503, a timeout or a network error;
+it never echoes an upstream failure body and never logs the bridge token.
 
 ## Tests
 
@@ -130,7 +148,9 @@ npm run check   # node --check lib/index.js && node --check lib/client.js
 
 The host suite starts a fake kian bridge on `127.0.0.1` and drives the real service
 through fake requests: config and token validation, route registration, the guard,
-proxying, error envelopes and the SSE stream. The client suite loads the real
+proxying, error envelopes, the SSE stream, and the worker-board proxy (a 200 body
+passed through with no bridge token, 404/503/network mapped to
+`workers_unavailable`, guard rejection, and the default `kian_url`). The client suite loads the real
 `lib/client.js` bundle with stub React and a stub module loader; it asserts the exported
 pure helpers and the apply-time registrations (both mounts).
 
@@ -144,16 +164,18 @@ panel, and stopping the bridge shows the unreachable banner, which clears when t
 bridge returns. Same-origin `fetch` from the renderer passes the plugin guard, so the
 renderer sends either no `Origin` header or a matching one.
 
-Still unverified: neither mount has been run against a long (multi-thousand row)
-history; the typed `approve <code>` confirmation surface has not been exercised through
-the panel; the health-poll status fix in 0.1.2 has not been re-observed in a live window
-after a reload. The automated tests above are unit/contract level only.
+Still unverified: the worker badge has not been observed in a live window (no hover,
+keyboard focus or real board/tunnel-down transition has been exercised); neither mount
+has been run against a long (multi-thousand row) history; the typed `approve <code>`
+confirmation surface has not been exercised through the panel; the health-poll status
+fix in 0.1.2 has not been re-observed in a live window after a reload. The automated
+tests above are unit/contract level only.
 
 ## Layout
 
 | path | role |
 | --- | --- |
-| `lib/index.js` | host half: config and token loading, four routes, guard, bridge proxy, SSE |
+| `lib/index.js` | host half: config and token loading, five routes, guard, bridge proxy, SSE, worker-board proxy |
 | `lib/client.js` | client half: hand-written `window.__ModuleLoader__` bundle (no build step) |
 | `cordis.patch.yml` | bundle patch inserting the plugin |
 | `test/host.test.mjs` | host contract tests (fake bridge, fake ctx) |
