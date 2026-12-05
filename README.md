@@ -139,13 +139,15 @@ pure helpers and the apply-time registrations (both mounts).
 Observed in a real DSH Desktop `0.2.2-rc.5` build: the external bundle loads, the Kian
 sidebar entry opens the main panel, history renders, and a composer round trip
 (panel -> host proxy -> bridge -> kian Router -> reply -> SSE) completes in one
-window. Same-origin `fetch` from the renderer passes the plugin guard, so the
+window. The right-sidebar tab registers and renders the same rows next to the main
+panel, and stopping the bridge shows the unreachable banner, which clears when the
+bridge returns. Same-origin `fetch` from the renderer passes the plugin guard, so the
 renderer sends either no `Origin` header or a matching one.
 
-Still unverified: the right-sidebar tab has unit coverage but has not been observed in
-a live window; the unreachable-bridge banner has not been exercised through the UI;
-and neither mount has been run against a long (multi-thousand row) history. The
-automated tests above are unit/contract level only.
+Still unverified: neither mount has been run against a long (multi-thousand row)
+history; the typed `approve <code>` confirmation surface has not been exercised through
+the panel; the health-poll status fix in 0.1.2 has not been re-observed in a live window
+after a reload. The automated tests above are unit/contract level only.
 
 ## Layout
 

@@ -1,6 +1,6 @@
 {
   "name": "@flyer103/dsh-kian",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Kian conversation panel for the DSH Web GUI: one conversation mounted as a main panel and as a right-sidebar tab, proxied to the local kian bridge.",
   "type": "module",
   "main": "lib/index.js",
