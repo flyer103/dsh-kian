@@ -72,6 +72,8 @@ Conventions follow dsh-side-chat:
    with explicit not-verified items) and `## Install`.
 6. `npm publish --access public`, then verify `npm view @flyer103/dsh-kian version` and a
    clean-room `npm install @flyer103/dsh-kian` in a temp directory (the registry's
-   packument is the source of truth for installability, not the publish response).
+   packument is the source of truth for installability, not the publish response). If the
+   machine routes traffic through a caching HTTP proxy, bypass it (`NO_PROXY='*'`) for this
+   check: the proxy can serve a cached pre-publish `404` for the package.
 
 Release notes are written at release time; there is no changelog file.

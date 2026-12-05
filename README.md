@@ -8,6 +8,7 @@ renderer.
 
 [![CI](https://github.com/flyer103/dsh-kian/actions/workflows/test.yml/badge.svg)](https://github.com/flyer103/dsh-kian/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/flyer103/dsh-kian)](https://github.com/flyer103/dsh-kian/releases)
+[![npm](https://img.shields.io/npm/v/@flyer103/dsh-kian)](https://www.npmjs.com/package/@flyer103/dsh-kian)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ## Related repositories
@@ -31,6 +32,9 @@ renderer.
 ## Install
 
 ```bash
+# npm, the published package
+dsh plugin --profile desktop add @flyer103/dsh-kian
+
 # GitHub, default branch or a pinned tag
 dsh plugin --profile desktop add github:flyer103/dsh-kian
 dsh plugin --profile desktop add github:flyer103/dsh-kian#v0.1.0
