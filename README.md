@@ -208,13 +208,14 @@ rendering and sending), and returned to `2 online` when the forward came back. A
 serve restart the board stayed reachable and the observable change was
 `declaration_stale: true` flipping to `false`; no `0` was ever shown.
 
-The stats fold was exercised against the live deployment from a Node harness (the same
-host code the route uses): it reported the current Router session with non-zero turns,
-steps, token buckets, cache rate and `tok/s`. The fold reads only `kian_url`; it never
-touches the bridge. The rendered footer itself is not yet observed in a reloaded DSH
-window (the route ships in 0.1.5).
+The session usage footer is observed in a reloaded DSH window (0.1.5): the panel rendered
+`16 turns · 53 steps · 155 tok/s | 323.3K tok · 91% cache hit`, matching
+`GET /dsh-kian/api/stats` at the same moment (turns 16, steps 53, 154.9 tok/s,
+323292 total tokens, 91.2% cache hit rate). The fold reads only `kian_url`; it never
+touches the bridge.
 
-Still unverified: the badge hover/focus member list (only the collapsed text is proven),
+Still unverified: the footer hover breakdown (native title, not captured), the badge
+hover/focus member list (only the collapsed text is proven),
 a live `draining`/`offline` transition, neither mount against a long (multi-thousand row)
 history, the typed `approve <code>` confirmation surface, and the 0.1.2 health-poll status
 fix in a reloaded window. The automated tests above are unit/contract level only.
