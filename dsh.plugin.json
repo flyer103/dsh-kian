@@ -1,6 +1,6 @@
 {
   "id": "dsh-kian",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "main": "./lib/index.js",
   "description": "Kian conversation panel for the DSH Web GUI.",
   "contributes": {
