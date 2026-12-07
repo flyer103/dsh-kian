@@ -228,7 +228,7 @@ test('parseCountParam rejects non-numeric and unsafe values', () => {
   assert.equal(parseCountParam('9007199254740993', 0).ok, false)
 })
 
-test('apply registers the five exact routes and a cleanup effect', async () => {
+test('apply registers the six exact routes and a cleanup effect', async () => {
   const bridge = await startFakeBridge((record, response) => sendBridgeJson(response, 200, { protocol: 1 }))
   const config = await makeConfigDirectory({ bridgeUrl: bridge.url })
   const routes = []
@@ -255,7 +255,7 @@ test('apply registers the five exact routes and a cleanup effect', async () => {
     else process.env.KIAN_DSH_CONFIG = previous
   }
   try {
-    assert.deepEqual(routes.map((route) => route.path), [ROUTES.health, ROUTES.history, ROUTES.stream, ROUTES.send, ROUTES.workers])
+    assert.deepEqual(routes.map((route) => route.path), [ROUTES.health, ROUTES.history, ROUTES.stream, ROUTES.send, ROUTES.workers, ROUTES.stats])
     assert.ok(routes.every((route) => route.kind === 'exact'))
     assert.deepEqual(effects, ['dsh-kian: routes'])
   } finally {
@@ -509,6 +509,127 @@ test('workers does not depend on the bridge token', async () => {
     assert.equal(response.state.status, 200)
     assert.equal(response.body(), JSON.stringify(board))
   } finally {
+    await kian.close()
+    await config.cleanup()
+  }
+})
+
+function sseEvent(event, id, data) {
+  const lines = []
+  if (event !== null) lines.push('event: ' + event)
+  if (id !== null) lines.push('id: ' + id)
+  lines.push('data: ' + JSON.stringify(data))
+  return lines.join(NL) + NL + NL
+}
+
+async function startStatsService(handler, options) {
+  const kian = await startFakeBridge(handler)
+  const config = await makeConfigDirectory({ bridgeUrl: 'http://127.0.0.1:1', kianUrl: kian.url })
+  const built = makeService({
+    env: { KIAN_DSH_CONFIG: config.configFile },
+    statsPollMs: 20,
+    statsRotationWaitMs: 10000,
+    statsMetricsTimeoutMs: 2000,
+    ...(options ?? {})
+  })
+  return { ...built, kian, config }
+}
+
+test('stats folds the router session into turns, steps, tokens and cache rate', async () => {
+  const sessionId = '11111111-2222-3333-4444-555555555555'
+  const frames = [
+    sseEvent('kian', 1, { seq: 1, ts: 1000, kind: 'input/admitted', bytes: { content: 'hi' } }),
+    sseEvent('kian', 2, { seq: 2, ts: 1200, kind: 'turn/start', bytes: {} }),
+    sseEvent('kian', 3, { seq: 3, ts: 3200, kind: 'turn/end', bytes: { tool_calls: 1, usage: { prompt_tokens: 1000, completion_tokens: 200, total_tokens: 1200, prompt_cache_hit_tokens: 800, prompt_cache_miss_tokens: 200 } } }),
+    sseEvent('done', null, {})
+  ].join('')
+  const { service, kian, config } = await startStatsService((record, response) => {
+    if (record.url === '/metrics') {
+      sendBridgeJson(response, 200, { superagent: { router_session: sessionId } })
+      return
+    }
+    if (record.url.startsWith('/sessions/')) {
+      response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+      for (const frame of frames) response.write(frame)
+      response.end()
+      return
+    }
+    sendBridgeJson(response, 404, {})
+  })
+  try {
+    let response = await call(service, ROUTES.stats, makeRequest({ url: ROUTES.stats, headers: { 'x-dsh-kian': undefined } }))
+    assert.equal(response.state.status, 403)
+    response = await call(service, ROUTES.stats, makeRequest({ url: ROUTES.stats }))
+    assert.equal(response.state.status, 200)
+    assert.equal(response.state.headers['content-type'], 'application/json; charset=utf-8')
+    await waitFor(() => service.statsSnapshot().turns === 1 && service.statsSnapshot().steps === 2)
+    const snapshot = service.statsSnapshot()
+    assert.equal(snapshot.ok, true)
+    assert.equal(snapshot.available, true)
+    assert.equal(snapshot.session_id, sessionId)
+    assert.equal(snapshot.turns, 1)
+    assert.equal(snapshot.steps, 2)
+    assert.deepEqual(snapshot.tokens, { input: 1000, output: 200, cache_hit: 800, cache_miss: 200, reasoning: 0, total: 1200 })
+    assert.equal(snapshot.cache_hit_rate, 0.8)
+    assert.equal(snapshot.tokens_per_second, 100)
+    assert.ok(kian.requests.some((request) => request.url === '/metrics'))
+    assert.ok(kian.requests.some((request) => request.url.startsWith('/sessions/' + sessionId + '/events')))
+    assert.equal(kian.requests.some((request) => request.headers.authorization !== undefined), false)
+  } finally {
+    service.disposeAll()
+    await kian.close()
+    await config.cleanup()
+  }
+})
+
+test('stats answers an unavailable snapshot when the kian read surfaces are down', async () => {
+  const kian = await startFakeBridge((record, response) => sendBridgeJson(response, 200, {}))
+  const url = kian.url
+  await kian.close()
+  const config = await makeConfigDirectory({ bridgeUrl: 'http://127.0.0.1:1', kianUrl: url })
+  const { service } = makeService({
+    env: { KIAN_DSH_CONFIG: config.configFile },
+    statsPollMs: 20,
+    statsRotationWaitMs: 20,
+    statsMetricsTimeoutMs: 500
+  })
+  try {
+    const response = await call(service, ROUTES.stats, makeRequest({ url: ROUTES.stats }))
+    assert.equal(response.state.status, 200)
+    const snapshot = response.json()
+    assert.equal(snapshot.ok, true)
+    assert.equal(snapshot.available, false)
+    await waitFor(() => service.statsSnapshot().reason !== null)
+    assert.equal(typeof service.statsSnapshot().reason, 'string')
+  } finally {
+    service.disposeAll()
+    await config.cleanup()
+  }
+})
+
+test('stats does not depend on the bridge token', async () => {
+  const sessionId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+  const frames = [
+    sseEvent('kian', 1, { seq: 1, ts: 1000, kind: 'input/admitted', bytes: {} }),
+    sseEvent('done', null, {})
+  ].join('')
+  const { service, kian, config } = await startStatsService((record, response) => {
+    if (record.url === '/metrics') {
+      sendBridgeJson(response, 200, { superagent: { router_session: sessionId } })
+      return
+    }
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    for (const frame of frames) response.write(frame)
+    response.end()
+  })
+  await rm(config.tokenFile)
+  try {
+    const response = await call(service, ROUTES.stats, makeRequest({ url: ROUTES.stats }))
+    assert.equal(response.state.status, 200)
+    await waitFor(() => service.statsSnapshot().turns === 1)
+    assert.equal(service.statsSnapshot().session_id, sessionId)
+  } finally {
+    service.disposeAll()
     await kian.close()
     await config.cleanup()
   }

@@ -263,3 +263,46 @@ test('formatWorkerAge renders compact ages', () => {
   assert.equal(kian.formatWorkerAge(7200000), '2h')
   assert.equal(kian.formatWorkerAge(172800000), '2d')
 })
+
+test('formatCompactNumber keeps DSH-style compact magnitudes', () => {
+  assert.equal(kian.formatCompactNumber(0), '0')
+  assert.equal(kian.formatCompactNumber(999), '999')
+  assert.equal(kian.formatCompactNumber(1500), '1.5K')
+  assert.equal(kian.formatCompactNumber(89600000), '89.6M')
+  assert.equal(kian.formatCompactNumber(1200000000), '1.2B')
+})
+
+test('summarizeStats hides an unavailable or empty snapshot', () => {
+  for (const value of [null, undefined, {}, { ok: true, available: false }, { ok: false, available: true, turns: 3 }]) {
+    assert.equal(kian.summarizeStats(value), null)
+  }
+  const summary = kian.summarizeStats({
+    ok: true,
+    available: true,
+    turns: 2,
+    steps: 5,
+    tokens: { input: 2000, output: 400, cache_hit: 1500, cache_miss: 500, reasoning: 100, total: 2400 },
+    cache_hit_rate: 0.75,
+    tokens_per_second: 123.4
+  })
+  assert.equal(summary.turns, 2)
+  assert.equal(summary.steps, 5)
+  assert.equal(summary.total, 2400)
+  assert.equal(summary.cache_hit_rate, 0.75)
+  assert.equal(summary.tokens_per_second, 123.4)
+})
+
+test('statsSegments matches the DSH footer grouping', () => {
+  const t = (key) => ({ 'stats.turns': 'turns', 'stats.steps': 'steps', 'stats.rate': 'tok/s', 'stats.tokens': 'tok', 'stats.cache': 'cache hit' })[key] ?? key
+  const summary = kian.summarizeStats({
+    ok: true,
+    available: true,
+    turns: 20,
+    steps: 705,
+    tokens: { input: 67500, output: 47200, cache_hit: 11000000, cache_miss: 70000, total: 89600000 },
+    cache_hit_rate: 0.994,
+    tokens_per_second: 253.4
+  })
+  assert.deepEqual(kian.statsSegments(summary, t), ['20 turns · 705 steps · 253 tok/s', '89.6M tok · 99% cache hit'])
+  assert.deepEqual(kian.statsSegments(null, t), [])
+})

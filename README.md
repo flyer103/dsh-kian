@@ -80,10 +80,11 @@ or the token is world-readable, the plugin's routes answer `503 plugin_misconfig
 naming the offending file (never the secret) so the panel can show a fixable error.
 
 `kian_url` is optional and defaults to `http://127.0.0.1:7433`, the second SSH
-forward to the kian deployment's read-only live worker board (`GET /workers`). It
-must also point at the loopback interface and carries no bridge token: the `workers`
-route keeps working even while the bridge token is unreadable, and its failures never
-touch the bridge status line.
+forward to the kian deployment read surfaces: the live worker board (`GET /workers`),
+`GET /metrics` and `GET /sessions/{id}/events` (the session usage footer). It must
+also point at the loopback interface and carries no bridge token: the `workers` and
+`stats` routes keep working even while the bridge token is unreadable, and their
+failures never touch the bridge status line.
 
 ## Mounts
 
@@ -118,8 +119,35 @@ deduped by `seq`.
   colours. While the proxy, the kian deployment or its tunnel is down the badge reads
   `workers unknown` in red — never a zero count — and that failure never changes the
   bridge status line.
+- A usage footer under the composer mirrors the DSH session bar: turns, steps,
+  output tokens per second, total tokens and the cache hit rate. It refreshes every
+  5 s from `/dsh-kian/api/stats` and disappears while the figures are unavailable.
 - Scope: no editing, deleting, reactions, read receipts, typing indicators,
   attachments, or worker release/interrupt actions (the badge is display-only).
+
+## Session usage footer
+
+The footer is computed inside the host half; nothing is added to the kian deployment
+and the browser never talks to kian directly.
+
+- The host reads `GET /metrics` every 15 s for `superagent.router_session`, the
+  current Router session id, then folds that session from
+  `GET /sessions/{id}/events` (SSE, `Last-Event-ID` resume). A rotation archives the
+  previous fold and starts a new one, so the footer accumulates across the
+  conversation.
+- `turns` counts `input/admitted` events. `steps` counts each `turn/end` as one model
+  turn plus its `tool_calls`. Tokens come from the provider `usage` block on each
+  `turn/end`: prompt tokens as input, completion tokens as output, and the
+  hit/miss prompt-cache counters as the cache rate. `tok/s` is the output tokens over
+  the summed `turn/end.ts - turn/start.ts` durations.
+- The footer shows `turns · steps · tok/s`, then `total tok · cache hit`; hover lists
+  input, output, cached, missed and reasoning tokens.
+- No cost: the kian deployment in this design has no `pricing:` book, so a currency
+  figure would be fabricated. `kian cost` is a CLI projection over that book, not an
+  HTTP surface.
+- Limitation: the fold starts at plugin start. Restarting the plugin (not reloading
+  the renderer) resets the footer to the current session events still in the stream;
+  `kian` keeps the authoritative numbers either way.
 
 ## Routes and guard
 
@@ -130,6 +158,7 @@ deduped by `seq`.
 | `/dsh-kian/api/stream` | GET (SSE) | `GET /v1/panel/updates` long-poll |
 | `/dsh-kian/api/send` | POST | `POST /v1/panel/send` |
 | `/dsh-kian/api/workers` | GET | `GET /workers` (kian deployment, no bridge token) |
+| `/dsh-kian/api/stats` | GET | `GET /metrics` + `GET /sessions/{id}/events` (folded, no bridge token) |
 
 Plugin routes are not covered by DSH's own authentication, so every request must carry
 `x-dsh-kian: 1`; a POST must be `application/json` with a body of at most 64 KiB; and an
@@ -140,7 +169,10 @@ their `protocol` field and rows unchanged; transport failures become
 board through verbatim and answers `503` with
 `{"error":{"kind":"workers_unavailable","message":...,"retry_safe":true}}` for a
 kernel 404 (no `superagent:` bundle), a kernel 503, a timeout or a network error;
-it never echoes an upstream failure body and never logs the bridge token.
+it never echoes an upstream failure body and never logs the bridge token. The
+`stats` route always answers 200 with a snapshot whose `available`/`reason` fields
+say whether the fold is live, stale or unreachable, so a kian outage never breaks
+the panel.
 
 ## Tests
 
@@ -153,9 +185,12 @@ The host suite starts a fake kian bridge on `127.0.0.1` and drives the real serv
 through fake requests: config and token validation, route registration, the guard,
 proxying, error envelopes, the SSE stream, and the worker-board proxy (a 200 body
 passed through with no bridge token, 404/503/network mapped to
-`workers_unavailable`, guard rejection, and the default `kian_url`). The client suite loads the real
-`lib/client.js` bundle with stub React and a stub module loader; it asserts the exported
-pure helpers and the apply-time registrations (both mounts).
+`workers_unavailable`, guard rejection, and the default `kian_url`). The stats tests
+point the service at a fake kian server and assert the folded turns, steps, token
+buckets, cache rate and tokens per second, the unavailable snapshot and the missing
+bridge token. The client suite loads the real `lib/client.js` bundle with stub React and
+a stub module loader; it asserts the exported pure helpers (including the compact number
+and footer segment helpers) and the apply-time registrations (both mounts).
 
 ## Verification
 
@@ -173,6 +208,12 @@ rendering and sending), and returned to `2 online` when the forward came back. A
 serve restart the board stayed reachable and the observable change was
 `declaration_stale: true` flipping to `false`; no `0` was ever shown.
 
+The stats fold was exercised against the live deployment from a Node harness (the same
+host code the route uses): it reported the current Router session with non-zero turns,
+steps, token buckets, cache rate and `tok/s`. The fold reads only `kian_url`; it never
+touches the bridge. The rendered footer itself is not yet observed in a reloaded DSH
+window (the route ships in 0.1.5).
+
 Still unverified: the badge hover/focus member list (only the collapsed text is proven),
 a live `draining`/`offline` transition, neither mount against a long (multi-thousand row)
 history, the typed `approve <code>` confirmation surface, and the 0.1.2 health-poll status
@@ -182,7 +223,7 @@ fix in a reloaded window. The automated tests above are unit/contract level only
 
 | path | role |
 | --- | --- |
-| `lib/index.js` | host half: config and token loading, five routes, guard, bridge proxy, SSE, worker-board proxy |
+| `lib/index.js` | host half: config and token loading, six routes, guard, bridge proxy, SSE, worker board and session-usage fold |
 | `lib/client.js` | client half: hand-written `window.__ModuleLoader__` bundle (no build step) |
 | `cordis.patch.yml` | bundle patch inserting the plugin |
 | `test/host.test.mjs` | host contract tests (fake bridge, fake ctx) |

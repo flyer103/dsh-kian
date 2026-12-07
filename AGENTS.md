@@ -17,7 +17,7 @@ framework or runtime dependencies for a change that can be written by hand.
 
 | path | role |
 |---|---|
-| `lib/index.js` | host half: `webServer` exact routes `/dsh-kian/api/{health,history,stream,send}`, guard, bridge proxy, SSE |
+| `lib/index.js` | host half: `webServer` exact routes `/dsh-kian/api/{health,history,stream,send,workers,stats}`, guard, bridge proxy, SSE, kian read-surface folds |
 | `lib/client.js` | client half: hand-written `window.__ModuleLoader__` bundle (main panel + right-sidebar tab) |
 | `test/host.test.mjs` | host contract tests (fake bridge, fake ctx/req/res) |
 | `test/client.test.mjs` | client bundle tests (stub React and module loader) |
@@ -29,9 +29,10 @@ reach the renderer, a log line, an error body or this repository.
 
 ## DSH coupling
 
-- Recorded test target: DSH `0.2.2-rc.5`. The plugin has not been loaded into a real
-  DSH build yet; treat any claim about bundle loading, the client module seed or the
-  Electron `Origin` header as unverified until someone records a live run.
+- Recorded test target: DSH `0.2.2-rc.5`, loaded in a real Desktop build: both mounts,
+  the composer round trip and the same-origin `fetch` path through the guard are
+  recorded in the README verification section. Re-check the client module seed when DSH
+  moves; a seed change breaks the bundle at load time, not silently.
 - Plugin routes are not covered by DSH's own authentication. Every request must carry
   `x-dsh-kian: 1`; a POST must be `application/json` with a body of at most 64 KiB;
   and an `Origin` header, when present, must match `Host`.
@@ -49,6 +50,10 @@ The Mac daemon it talks to is `kian-ext-dsh-bridge` (kian-ext repository). This 
 no wire semantics of its own: a route or frame change must update CHANNEL-DSH.md in the
 same change.
 
+The `workers` and `stats` routes read documented kian HTTP surfaces (`/workers`,
+`/metrics`, `/sessions/{id}/events`) instead of the bridge. They add no kian wire
+semantics; their metric definitions and the no-cost decision live in the README.
+
 ## Verification expectations
 
 - Host changes: unit tests with the fake bridge and fake `ctx`/`req`/`res`.
@@ -56,6 +61,8 @@ same change.
   pure helpers and registrations, not a browser.
 - UI changes require a manual smoke after restarting DSH: open both mounts, send, watch
   the stream, force a bridge outage and check the banner, exercise IME and empty input.
+  A host-route change needs a DSH restart (renderer reload alone does not load it); the
+  session-usage footer additionally needs a live kian deployment behind `kian_url`.
   Record what was actually run; do not describe `node --test` as end-to-end verification.
 - Keep README verification claims level-accurate.
 
