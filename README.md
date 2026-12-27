@@ -167,6 +167,9 @@ worker session discovered from `spawn_worker` results / `thread/started` using
 run, and a `reply` tool result's `message_id` is joined to the bridge `out` row.
 Runs in one router batch share a `batch_id`; an out row without a matching run stays a
 normal Kian bubble. The projection is observation only and never drives execution.
+An `awaiting_input` worker (parked on a live async job) stays `waiting` and keeps its
+stream open; the completion's `input/admitted` event flips it back to `running` on the
+same worker session.
 
 The host keeps a bounded recent-run snapshot on disk
 (`~/.config/kian/dsh-kian-runs.json`, mode 0600) so a plugin restart can still show
