@@ -120,9 +120,10 @@ deduped by `seq`.
   colours. While the proxy, the kian deployment or its tunnel is down the badge reads
   `workers unknown` in red — never a zero count — and that failure never changes the
   bridge status line.
-- A usage footer under the composer mirrors the DSH session bar: turns, steps,
-  output tokens per second, total tokens and the cache hit rate. It refreshes every
-  5 s from `/dsh-kian/api/stats` and disappears while the figures are unavailable.
+- The main panel shows turns, steps, output tokens per second, total tokens and cache
+  hit rate in the right activity inspector's Usage section; the compact right-sidebar
+  mount keeps the under-composer usage footer because it has no inspector. Figures
+  refresh every 5 s from `/dsh-kian/api/stats` and disappear while unavailable.
 - Each `in` message gets a Run Card from `/dsh-kian/api/runs` (polled every 1 s):
   `sent → accepted → routing → dispatched → running → returning → replying → done`
   plus `unknown/failed`, elapsed time, worker chips and the latest step. The main
