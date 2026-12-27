@@ -306,3 +306,62 @@ test('statsSegments matches the DSH footer grouping', () => {
   assert.deepEqual(kian.statsSegments(summary, t), ['20 turns · 705 steps · 253 tok/s', '89.6M tok · 99% cache hit'])
   assert.deepEqual(kian.statsSegments(null, t), [])
 })
+
+test('run helpers describe progress, elapsed time and reply matching', () => {
+  assert.equal(kian.formatDuration(45_000), '45s')
+  assert.equal(kian.formatDuration(65_000), '1m05s')
+  assert.equal(kian.formatDuration(3_660_000), '1h01m')
+  assert.equal(kian.runStatusKey('running'), 'run.running')
+  assert.equal(kian.runStatusKey('done'), 'run.done')
+  assert.equal(kian.runDisplayState({ state: 'running' }, undefined, { available: true }), 'running')
+  assert.equal(kian.runDisplayState({ state: 'replied', reply: { message_id: 'dsh/a' } }, undefined, { available: true }), 'replying')
+  assert.equal(kian.runDisplayState({ state: 'replied', reply: { message_id: 'dsh/a' } }, { seq: 9 }, { available: true }), 'done')
+  assert.equal(kian.runDisplayState(undefined, undefined, { available: false }), 'unknown')
+  assert.equal(kian.runIsActive('running'), true)
+  assert.equal(kian.runIsActive('done'), false)
+  assert.equal(kian.runIsActive('unknown'), false)
+})
+
+test('run card, trajectory and inspector render with a sample run', () => {
+  const t = (key) => key
+  const run = {
+    event_id: 'evt-12345678',
+    state: 'running',
+    admitted_at_ms: 1000,
+    updated_at_ms: 3000,
+    elapsed_ms: 2500,
+    workers: [{ worker_id: 'worker-session-1', exec_worker: 'vultr-builder', state: 'running' }],
+    latest_step: { title: 'agent_status', detail: 'tool: rg foo', status: 'running' },
+    agent_jobs: [{ job_id: 'job-1', agent: 'pi', status: 'inflight', phase: 'tool', text: 'rg foo', started_at_ms: 2000, updated_at_ms: 3000 }],
+    steps: [
+      { id: 's1', layer: 'router', kind: 'spawn', title: 'spawn_worker', detail: 'worker=vultr-builder', status: 'done', started_at_ms: 1100, ended_at_ms: 1200 },
+      { id: 's2', layer: 'worker', kind: 'agent', title: 'agent_status', detail: 'tool: rg foo', status: 'running', started_at_ms: 2000, ended_at_ms: null }
+    ],
+    reply: null
+  }
+  const outRow = { seq: 9, message_id: 'dsh/abc', direction: 'out' }
+  const card = kian.RunCard({ run, outRow: null, runsInfo: { available: true }, workers: null, t, onOpen() {} })
+  assert.equal(card.type, 'div')
+  const trajectory = kian.RunTrajectory({
+    runs: [run],
+    selectedEventId: run.event_id,
+    onSelect() {},
+    outByMessageId: new Map(),
+    workers: null,
+    runsInfo: { available: true },
+    t
+  })
+  assert.equal(trajectory.type, 'div')
+  const inspector = kian.KianInspector({
+    runs: [run],
+    workers: null,
+    stats: null,
+    runsInfo: { available: true, other_channels: [{ channel: 'feishu', count: 1 }] },
+    outByMessageId: new Map(),
+    t
+  })
+  assert.equal(inspector.type, 'aside')
+  const replied = { ...run, state: 'replied', reply: { message_id: 'dsh/abc', replied_at_ms: 4000 } }
+  const doneCard = kian.RunCard({ run: replied, outRow, runsInfo: { available: true }, workers: null, t, onOpen() {} })
+  assert.equal(doneCard.type, 'div')
+})

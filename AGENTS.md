@@ -17,10 +17,12 @@ framework or runtime dependencies for a change that can be written by hand.
 
 | path | role |
 |---|---|
-| `lib/index.js` | host half: `webServer` exact routes `/dsh-kian/api/{health,history,stream,send,workers,stats}`, guard, bridge proxy, SSE, kian read-surface folds |
+| `lib/index.js` | host half: `webServer` exact routes `/dsh-kian/api/{health,history,stream,send,workers,stats,runs}`, guard, bridge proxy, SSE, kian read-surface folds, router/worker SSE streams, run-history persistence |
 | `lib/client.js` | client half: hand-written `window.__ModuleLoader__` bundle (main panel + right-sidebar tab) |
+| `lib/runs.js` | pure Run projection over router/worker events (run states, steps, `agent_status` progress, other-channel counts) |
 | `test/host.test.mjs` | host contract tests (fake bridge, fake ctx/req/res) |
 | `test/client.test.mjs` | client bundle tests (stub React and module loader) |
+| `test/runs.test.mjs` | run projection, route and history-persistence tests |
 | `scripts/install.mjs` | idempotent local installer (`dsh plugin add` + profile bundle bookkeeping) |
 | `dsh.plugin.json`, `cordis.patch.yml` | plugin metadata and the bundle patch row |
 
@@ -50,7 +52,7 @@ The Mac daemon it talks to is `kian-ext-dsh-bridge` (kian-ext repository). This 
 no wire semantics of its own: a route or frame change must update CHANNEL-DSH.md in the
 same change.
 
-The `workers` and `stats` routes read documented kian HTTP surfaces (`/workers`,
+The `workers`, `stats` and `runs` routes read documented kian HTTP surfaces (`/workers`,
 `/metrics`, `/sessions/{id}/events`) instead of the bridge. They add no kian wire
 semantics; their metric definitions and the no-cost decision live in the README.
 

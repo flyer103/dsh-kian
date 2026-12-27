@@ -228,7 +228,7 @@ test('parseCountParam rejects non-numeric and unsafe values', () => {
   assert.equal(parseCountParam('9007199254740993', 0).ok, false)
 })
 
-test('apply registers the six exact routes and a cleanup effect', async () => {
+test('apply registers the seven exact routes and a cleanup effect', async () => {
   const bridge = await startFakeBridge((record, response) => sendBridgeJson(response, 200, { protocol: 1 }))
   const config = await makeConfigDirectory({ bridgeUrl: bridge.url })
   const routes = []
@@ -255,7 +255,7 @@ test('apply registers the six exact routes and a cleanup effect', async () => {
     else process.env.KIAN_DSH_CONFIG = previous
   }
   try {
-    assert.deepEqual(routes.map((route) => route.path), [ROUTES.health, ROUTES.history, ROUTES.stream, ROUTES.send, ROUTES.workers, ROUTES.stats])
+    assert.deepEqual(routes.map((route) => route.path), [ROUTES.health, ROUTES.history, ROUTES.stream, ROUTES.send, ROUTES.workers, ROUTES.stats, ROUTES.runs])
     assert.ok(routes.every((route) => route.kind === 'exact'))
     assert.deepEqual(effects, ['dsh-kian: routes'])
   } finally {
@@ -631,6 +631,36 @@ test('stats does not depend on the bridge token', async () => {
   } finally {
     service.disposeAll()
     await kian.close()
+    await config.cleanup()
+  }
+})
+
+test('runs serves normalized runs from the router/worker projection', async () => {
+  const bridge = await startFakeBridge((record, response) => sendBridgeJson(response, 200, { protocol: 1 }))
+  const { service, config } = await startService(bridge)
+  try {
+    service.statsStarted = true
+    service.statsSessionId = 'router-1'
+    service.statsLive = true
+    service.projection.applyRouterEvent('router-1', {
+      kind: 'input/admitted',
+      ts: 1000,
+      seq: 1,
+      bytes: { content: { kian: { channel: 'dsh', event_id: 'evt-route-1' } } }
+    })
+    const response = await call(service, ROUTES.runs, makeRequest({ url: ROUTES.runs + '?limit=10' }))
+    assert.equal(response.state.status, 200)
+    const value = response.json()
+    assert.equal(value.ok, true)
+    assert.equal(value.available, true)
+    assert.equal(value.runs.length, 1)
+    assert.equal(value.runs[0].event_id, 'evt-route-1')
+    assert.equal(value.runs[0].state, 'accepted')
+    const denied = await call(service, ROUTES.runs, makeRequest({ url: ROUTES.runs, headers: { 'x-dsh-kian': undefined } }))
+    assert.equal(denied.state.status, 403)
+  } finally {
+    service.disposeAll()
+    await bridge.close()
     await config.cleanup()
   }
 })

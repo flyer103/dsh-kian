@@ -1,7 +1,8 @@
 # dsh-kian
 
-A Kian conversation panel for the DSH Web GUI. One conversation, two mount points
-(plus a display-only worker badge):
+A Kian conversation panel for the DSH Web GUI. One conversation, two mount points,
+per-request Run Cards, a Trajectory view and a read-only activity inspector (plus the
+display-only worker badge):
 the central main panel (opened from the sidebar icon) and a right-sidebar tab. Both
 read and send through the host half's `/dsh-kian/api/*` routes, which proxy the local
 `kian` bridge. The bridge bearer token stays in the host process and never reaches the
@@ -25,7 +26,7 @@ renderer.
 ## Requirements
 
 - DSH Desktop with a profile whose `webServer` service is available (the panel is a
-  client bundle plus five host routes).
+  client bundle plus seven host routes).
 - A running kian bridge (see [`design/CHANNEL-DSH.md`](https://github.com/flyer103/kian-runtime/blob/main/design/CHANNEL-DSH.md) §3.2) listening on a
   loopback address, e.g. `http://127.0.0.1:7421`.
 - A bridge token file readable only by the current user (mode `0600`).
@@ -122,6 +123,14 @@ deduped by `seq`.
 - A usage footer under the composer mirrors the DSH session bar: turns, steps,
   output tokens per second, total tokens and the cache hit rate. It refreshes every
   5 s from `/dsh-kian/api/stats` and disappears while the figures are unavailable.
+- Each `in` message gets a Run Card from `/dsh-kian/api/runs` (polled every 1 s):
+  `sent → accepted → routing → dispatched → running → returning → replying → done`
+  plus `unknown/failed`, elapsed time, worker chips and the latest step. The main
+  panel adds `Chat` / `Trajectory` tabs and a read-only inspector (Now, Workers,
+  Background agents, recent other-channel counts, Usage). Trajectory expands a
+  selected run into router and worker steps, including `agent_status` progress
+  results when a worker polls an `agent_start` job. An unavailable kian read
+  surface renders `unknown`, never a fabricated progress percentage.
 - Scope: no editing, deleting, reactions, read receipts, typing indicators,
   attachments, or worker release/interrupt actions (the badge is display-only).
 
@@ -149,6 +158,23 @@ and the browser never talks to kian directly.
   the renderer) resets the footer to the current session events still in the stream;
   `kian` keeps the authoritative numbers either way.
 
+## Run projection and trajectory
+
+The host folds the router session (`/metrics.superagent.router_session`) and each
+worker session discovered from `spawn_worker` results / `thread/started` using
+`GET /sessions/{id}/events`. A panel `in` row's `event_id` matches the router
+`input/admitted` event; worker steps and `agent_status` results are attached to the
+run, and a `reply` tool result's `message_id` is joined to the bridge `out` row.
+Runs in one router batch share a `batch_id`; an out row without a matching run stays a
+normal Kian bubble. The projection is observation only and never drives execution.
+
+The host keeps a bounded recent-run snapshot on disk
+(`~/.config/kian/dsh-kian-runs.json`, mode 0600) so a plugin restart can still show
+recent runs; a recovered run that was not replied is marked `recovered` and `unknown`.
+Other-channel requests are counted per channel for the last 10 minutes without exposing
+their text. A kian read-surface outage leaves chat/send working and reports
+`available:false` / `stale:true` for runs and stats.
+
 ## Routes and guard
 
 | route | method | bridge call |
@@ -159,6 +185,7 @@ and the browser never talks to kian directly.
 | `/dsh-kian/api/send` | POST | `POST /v1/panel/send` |
 | `/dsh-kian/api/workers` | GET | `GET /workers` (kian deployment, no bridge token) |
 | `/dsh-kian/api/stats` | GET | `GET /metrics` + `GET /sessions/{id}/events` (folded, no bridge token) |
+| `/dsh-kian/api/runs` | GET | `GET /metrics` + router/worker `GET /sessions/{id}/events` (folded, no bridge token; optional on-disk history) |
 
 Plugin routes are not covered by DSH's own authentication, so every request must carry
 `x-dsh-kian: 1`; a POST must be `application/json` with a body of at most 64 KiB; and an
@@ -190,7 +217,10 @@ point the service at a fake kian server and assert the folded turns, steps, toke
 buckets, cache rate and tokens per second, the unavailable snapshot and the missing
 bridge token. The client suite loads the real `lib/client.js` bundle with stub React and
 a stub module loader; it asserts the exported pure helpers (including the compact number
-and footer segment helpers) and the apply-time registrations (both mounts).
+and footer segment helpers) and the apply-time registrations (both mounts). The run
+tests feed router/worker event fixtures through `lib/runs.js`, assert agent `progress`
+projection, batch grouping and other-channel counts, and cover the `/api/runs` route
+and run-history persistence.
 
 ## Verification
 
@@ -218,17 +248,22 @@ Still unverified: the footer hover breakdown (native title, not captured), the b
 hover/focus member list (only the collapsed text is proven),
 a live `draining`/`offline` transition, neither mount against a long (multi-thousand row)
 history, the typed `approve <code>` confirmation surface, and the 0.1.2 health-poll status
-fix in a reloaded window. The automated tests above are unit/contract level only.
+fix in a reloaded window. The Run Card / Trajectory / activity inspector and run-history
+persistence are not yet observed in a live DSH window; the automated tests above are
+unit/contract level only. The worker `agent_status` progress path requires a worker to
+poll `agent_status` while an `agent_start` job is live and is not yet observed live.
 
 ## Layout
 
 | path | role |
 | --- | --- |
-| `lib/index.js` | host half: config and token loading, six routes, guard, bridge proxy, SSE, worker board and session-usage fold |
+| `lib/index.js` | host half: config and token loading, seven routes, guard, bridge proxy, SSE, worker board, session-usage fold, router/worker SSE streams, run-history persistence |
 | `lib/client.js` | client half: hand-written `window.__ModuleLoader__` bundle (no build step) |
+| `lib/runs.js` | pure run projection: router admission / spawn / reply correlation, worker steps and `agent_status` progress, other-channel counts |
 | `cordis.patch.yml` | bundle patch inserting the plugin |
 | `test/host.test.mjs` | host contract tests (fake bridge, fake ctx) |
 | `test/client.test.mjs` | client bundle tests (stub React and module loader) |
+| `test/runs.test.mjs` | run projection, run route and run-history persistence tests |
 
 ## License
 
