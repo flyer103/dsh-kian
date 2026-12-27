@@ -252,7 +252,7 @@ test('offline ephemeral pool workers are hidden while manual workers keep their 
   })
   assert.equal(summary.total, 3)
   assert.equal(summary.online, 1)
-  assert.equal(summary.offline, 1)
+  assert.equal(summary.offline, 2)
   assert.deepEqual(summary.rows.map((row) => row.id), ['mac-mini', 'vultr-container-2', 'manual-ephemeral-looking'])
 })
 
