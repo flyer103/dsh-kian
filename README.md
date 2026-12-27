@@ -26,7 +26,7 @@ renderer.
 ## Requirements
 
 - DSH Desktop with a profile whose `webServer` service is available (the panel is a
-  client bundle plus seven host routes).
+  client bundle plus eight host routes).
 - A running kian bridge (see [`design/CHANNEL-DSH.md`](https://github.com/flyer103/kian-runtime/blob/main/design/CHANNEL-DSH.md) §3.2) listening on a
   loopback address, e.g. `http://127.0.0.1:7421`.
 - A bridge token file readable only by the current user (mode `0600`).
@@ -137,6 +137,16 @@ deduped by `seq`.
   selected run into router and worker steps, including `agent_status` progress
   results when a worker polls an `agent_start` job. An unavailable kian read
   surface renders `unknown`, never a fabricated progress percentage.
+- Chat offers two views, remembered in `localStorage` (`dsh-kian:view-mode`):
+  `Expand` (the flat chat, default) and `Threads`. Every inbound DSH message is a
+  thread root. Later messages sent in that thread, and Kian `out` bubbles whose
+  `message_id` matches a DSH reply or job delivery receipt, fold under the root; an
+  unmatched `out` row attaches to the thread of the most recent inbound row (or the
+  earliest thread when it precedes every inbound row). A thread card shows the reply
+  count and opens the thread, and the composer then sends `thread_id` with the message.
+  Threads are a panel-local view: the host stores `event_id -> root thread_id` in
+  `~/.config/kian/dsh-kian-threads.json` (mode 0600, at most 2000 entries) and never
+  forwards `thread_id` to the bridge, so Kian still sees one DSH conversation.
 - Scope: no editing, deleting, reactions, read receipts, typing indicators,
   attachments, or worker release/interrupt actions (the badge is display-only).
 
@@ -185,6 +195,26 @@ handling a worker completion report), the job attaches to the most recent DSH ru
 still appears in the inspector. Host-side projection changes need a full DSH restart,
 not just a renderer reload.
 
+The projection also keeps each run's DSH reply `message_id`s (from `reply` and
+`deliver_structured`) and each job fold's DSH delivery receipt ids (`channel/delivered`);
+the host uses them to attribute outbound rows to threads. Non-DSH replies and
+deliveries are not projected into a DSH run. DSH `reply` and `deliver_structured` are
+treated as terminal for the attributed run: they set its `reply` and close the open DSH
+batch when no worker origin is active. When the Router handles a worker completion
+report, the input's `spawn_uid` / `thread_id` is matched to the worker fold. With that
+focus active, a DSH reply attaches to the first origin run in admission order that has
+not yet received a reply in this focus; once every origin run has been served, the
+cycle restarts (a single origin run gets every reply). A failed reply does not consume
+a turn, and a continuation `run_job` attaches to all origin runs. A new DSH input
+resets the worker-origin focus; the focus clears when a
+turn ends without tool calls. When several DSH inputs are open together, a DSH reply
+attaches to the oldest open run and the whole open batch closes; a later reply with no
+open run and no origin picks the oldest run that has not been replied to yet, then the
+most recent run. A `run_job` with no open run and no origin attaches to the most recent
+DSH run. When several runs share a job delivery or reply id, the oldest run's thread
+wins. Kian's delivery carries no thread id, so these are panel heuristics for
+simultaneous inputs, not a protocol-level correlation.
+
 The host keeps a bounded recent-run snapshot on disk
 (`~/.config/kian/dsh-kian-runs.json`, mode 0600) so a plugin restart can still show
 recent runs; a recovered run that was not replied is marked `recovered` and `unknown`.
@@ -199,10 +229,11 @@ their text. A kian read-surface outage leaves chat/send working and reports
 | `/dsh-kian/api/health` | GET | `GET /v1/health` |
 | `/dsh-kian/api/history` | GET | `GET /v1/panel/updates` |
 | `/dsh-kian/api/stream` | GET (SSE) | `GET /v1/panel/updates` long-poll |
-| `/dsh-kian/api/send` | POST | `POST /v1/panel/send` |
+| `/dsh-kian/api/send` | POST | `POST /v1/panel/send` (optional local `thread_id` is not forwarded) |
 | `/dsh-kian/api/workers` | GET | `GET /workers` (kian deployment, no bridge token) |
 | `/dsh-kian/api/stats` | GET | `GET /metrics` + `GET /sessions/{id}/events` (folded, no bridge token) |
 | `/dsh-kian/api/runs` | GET | `GET /metrics` + router/worker `GET /sessions/{id}/events` (folded, no bridge token; optional on-disk history) |
+| `/dsh-kian/api/threads` | GET | none (local thread mapping joined with folded reply/delivery message ids) |
 
 Plugin routes are not covered by DSH's own authentication, so every request must carry
 `x-dsh-kian: 1`; a POST must be `application/json` with a body of at most 64 KiB; and an
@@ -217,6 +248,19 @@ it never echoes an upstream failure body and never logs the bridge token. The
 `stats` route always answers 200 with a snapshot whose `available`/`reason` fields
 say whether the fold is live, stale or unreachable, so a kian outage never breaks
 the panel.
+
+`send` accepts an optional `thread_id` of 1 to 200 characters. On a successful bridge
+acceptance the host records `event_id -> root thread_id` and answers with the bridge
+envelope unchanged. A deduplicated retry never uses the retry's `thread_id` to
+re-parent an existing message; it records only an original `client_id -> thread_id`
+intent that the host remembered from an earlier attempt, which recovers an accepted
+in-thread send whose host response was lost. Pending intents are in memory and capped
+at 2000 entries. The bridge body still carries only `protocol`, `conversation`, `text`
+and `client_id`. `threads` answers
+`{"ok":true,"thread_of_event":{...},"message_threads":{...},"server_time_ms":...}`:
+`thread_of_event` maps a thread reply's inbound `event_id` to its root, and
+`message_threads` maps a DSH outbound `message_id` to a root. The mapping survives a
+plugin restart through `~/.config/kian/dsh-kian-threads.json` (mode 0600).
 
 ## Tests
 
@@ -237,7 +281,10 @@ a stub module loader; it asserts the exported pure helpers (including the compac
 and footer segment helpers) and the apply-time registrations (both mounts). The run
 tests feed router/worker event fixtures through `lib/runs.js`, assert agent `progress`
 projection, batch grouping and other-channel counts, and cover the `/api/runs` route
-and run-history persistence.
+and run-history persistence. Thread tests cover `buildThreads` grouping, batch and
+worker-completion reply attribution, job delivery mapping, the `/api/threads` route,
+`thread_id` send validation, deduplicated and lost-response retries, and local mapping
+persistence.
 
 ## Verification
 
@@ -270,12 +317,18 @@ fix in a reloaded window. The Run Card / Trajectory / activity inspector and run
 persistence are not yet observed in a live DSH window; the automated tests above are
 unit/contract level only. The worker `agent_status` progress path requires a worker to
 poll `agent_status` while an `agent_start` job is live and is not yet observed live.
+The Threads / Expand views, the in-thread reply round trip and the `/threads` route
+through the DSH Desktop webServer are not yet observed in a live DSH window. A standalone
+host process against the real local bridge and Kian forward answered `/threads` with
+populated outbound message-to-thread mappings and re-attributed a reply after a synthetic mapping;
+that is host-level integration, not a browser or Desktop check. The host route requires
+a full DSH restart to load.
 
 ## Layout
 
 | path | role |
 | --- | --- |
-| `lib/index.js` | host half: config and token loading, seven routes, guard, bridge proxy, SSE, worker board, session-usage fold, router/worker SSE streams, run-history persistence |
+| `lib/index.js` | host half: config and token loading, eight routes, guard, bridge proxy, SSE, worker board, session-usage fold, router/worker SSE streams, run-history and thread-mapping persistence |
 | `lib/client.js` | client half: hand-written `window.__ModuleLoader__` bundle (no build step) |
 | `lib/runs.js` | pure run projection: router admission / spawn / reply correlation, worker steps and `agent_status` progress, other-channel counts |
 | `cordis.patch.yml` | bundle patch inserting the plugin |
