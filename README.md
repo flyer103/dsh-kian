@@ -112,14 +112,15 @@ deduped by `seq`.
 - A failed send keeps the text and reuses the same `client_id` on retry, so the bridge
   deduplicates a retried message.
 - A 10 s health poll drives an unreachable-bridge banner.
-- A worker badge in the status bar polls `/dsh-kian/api/workers` every 10 s and colours
-  itself by board state: green when every worker is online, amber when a worker is
-  draining or the board is mixed, grey when no worker is online or none is known, and
-  red when the board cannot be read. Hovering or focusing it lists each known worker
-  (id, live state, sample age from `now_ms`, and a stale-declaration marker) in the same
-  colours. While the proxy, the kian deployment or its tunnel is down the badge reads
-  `workers unknown` in red — never a zero count — and that failure never changes the
-  bridge status line.
+- The compact right-sidebar mount keeps a worker badge in its status bar that polls
+  `/dsh-kian/api/workers` every 10 s and colours itself by board state: green when every
+  worker is online, amber when a worker is draining or the board is mixed, grey when no
+  worker is online or none is known, and red when the board cannot be read. Hovering or
+  focusing it lists each known worker (id, live state, sample age from `now_ms`, and a
+  stale-declaration marker) in the same colours. While the proxy, the kian deployment or
+  its tunnel is down the badge reads `workers unknown` in red — never a zero count — and
+  that failure never changes the bridge status line. The main panel does not repeat this
+  badge: its Kian activity inspector already lists workers and their states.
 - The main panel shows turns, steps, output tokens per second, total tokens and cache
   hit rate in the right activity inspector's Usage section; the compact right-sidebar
   mount keeps the under-composer usage footer because it has no inspector. Figures
@@ -240,11 +241,12 @@ panel, and stopping the bridge shows the unreachable banner, which clears when t
 bridge returns. Same-origin `fetch` from the renderer passes the plugin guard, so the
 renderer sends either no `Origin` header or a matching one.
 
-The worker badge was observed in the same live window: it showed `2 online` matching the
-kian board, switched to `workers unknown` when the `-L 7433` forward was stopped (chat kept
-rendering and sending), and returned to `2 online` when the forward came back. Across a
-serve restart the board stayed reachable and the observable change was
-`declaration_stale: true` flipping to `false`; no `0` was ever shown.
+Before the main panel dropped its badge (the compact mount keeps it), the worker badge was
+observed in the same live window: it showed `2 online` matching the kian board, switched to
+`workers unknown` when the `-L 7433` forward was stopped (chat kept rendering and sending),
+and returned to `2 online` when the forward came back. Across a serve restart the board
+stayed reachable and the observable change was `declaration_stale: true` flipping to
+`false`; no `0` was ever shown.
 
 The session usage footer is observed in a reloaded DSH window (0.1.5): the panel rendered
 `16 turns · 53 steps · 155 tok/s | 323.3K tok · 91% cache hit`, matching
