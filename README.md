@@ -121,6 +121,10 @@ deduped by `seq`.
   its tunnel is down the badge reads `workers unknown` in red — never a zero count — and
   that failure never changes the bridge status line. The main panel does not repeat this
   badge: its Kian activity inspector already lists workers and their states.
+- Auto-scaled pool workers declare the `pool.ephemeral` capability and are hidden from
+  the worker list while they are offline; the Kian registry keeps their ids for queued
+  placement and the pool scales them back to online on demand. Manually configured
+  long-lived workers keep showing their online/offline state.
 - The main panel shows turns, steps, output tokens per second, total tokens and cache
   hit rate in the right activity inspector's Usage section; the compact right-sidebar
   mount keeps the under-composer usage footer because it has no inspector. Figures

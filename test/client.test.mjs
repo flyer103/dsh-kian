@@ -240,6 +240,22 @@ test('workerBadgeText reads unknown or no-workers instead of counts', () => {
   assert.equal(kian.workerBadgeText(drainingOnly, t), '1 draining')
 })
 
+test('offline ephemeral pool workers are hidden while manual workers keep their state', () => {
+  const summary = kian.summarizeWorkers({
+    now_ms: 100000,
+    workers: [
+      { id: 'mac-mini', state: 'offline', last_seen_ms: 40000 },
+      { id: 'vultr-container-1', state: 'offline', last_seen_ms: 40000, capabilities: ['container', 'pool.ephemeral'] },
+      { id: 'vultr-container-2', state: 'online', last_seen_ms: 99000, capabilities: ['container', 'pool.ephemeral'] },
+      { id: 'manual-ephemeral-looking', state: 'offline', last_seen_ms: 40000, capabilities: [] }
+    ]
+  })
+  assert.equal(summary.total, 3)
+  assert.equal(summary.online, 1)
+  assert.equal(summary.offline, 1)
+  assert.deepEqual(summary.rows.map((row) => row.id), ['mac-mini', 'vultr-container-2', 'manual-ephemeral-looking'])
+})
+
 test('workerBadgeTone colours success, warning, idle and error honestly', () => {
   const summarize = (workers) => kian.summarizeWorkers({ now_ms: 1, workers })
   assert.equal(kian.workerBadgeTone(kian.summarizeWorkers(null)), 'unknown')
