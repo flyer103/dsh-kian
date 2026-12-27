@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/flyer103/dsh-kian/compare/v0.2.0...v0.2.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **ui:** attach a run_job from a non-channel turn to the latest DSH run ([6289c6f](https://github.com/flyer103/dsh-kian/commit/6289c6fba266acde807c1ef1d666d052ab0e2042))
+* **ui:** attach a run_job from a non-channel turn to the latest DSH run ([b8df076](https://github.com/flyer103/dsh-kian/commit/b8df07613b597a5575bf9dc476baa3bfd95fec6d))
+
 ## [0.2.0](https://github.com/flyer103/dsh-kian/compare/v0.1.5...v0.2.0) (2026-12-27)
 
 
