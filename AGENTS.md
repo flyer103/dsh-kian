@@ -70,19 +70,24 @@ semantics; their metric definitions and the no-cost decision live in the README.
 
 ## Release process
 
-Conventions follow dsh-side-chat:
+A merge to `main` is the release: `.github/workflows/release.yml` runs on every push to `main`
+and performs these steps. Never tag, release or publish by hand, and never re-push an
+already-published version — bump it instead.
 
-1. Bump `version` in `package.json` and `dsh.plugin.json` together.
+1. Bump `version` in `package.json` and `dsh.plugin.json` together; the workflow requires them
+   to match.
 2. Commit `chore: release X.Y.Z`.
-3. Create an annotated tag `vX.Y.Z` whose message is the release title.
-4. `git push origin main --follow-tags`.
-5. `gh release create vX.Y.Z --title "vX.Y.Z — <one-line title>" --notes-file <notes>`.
-   The body carries a summary, `## What changed`, `## Verification` (level-accurate,
-   with explicit not-verified items) and `## Install`.
-6. `npm publish --access public`, then verify `npm view @flyer103/dsh-kian version` and a
-   clean-room `npm install @flyer103/dsh-kian` in a temp directory (the registry's
-   packument is the source of truth for installability, not the publish response). If the
-   machine routes traffic through a caching HTTP proxy, bypass it (`NO_PROXY='*'`) for this
-   check: the proxy can serve a cached pre-publish `404` for the package.
+3. Add `.github/release-notes/vX.Y.Z.md` with the release body in the same change. An optional
+   first line `# vX.Y.Z — <one-line title>` becomes the release title; the rest is the body,
+   carrying a summary, `## What changed`, `## Verification` (level-accurate, with explicit
+   not-verified items) and `## Install`. Without the file the body is generated from commits.
+4. Merge the change into `main`. The workflow runs `npm run check` and `npm test`, publishes to
+   npm through Trusted Publishing (GitHub OIDC, no `NPM_TOKEN`), and creates the tag and the
+   `vX.Y.Z` GitHub release when it does not exist yet.
 
-Release notes are written at release time; there is no changelog file.
+Release notes are written at release time; there is no changelog file. After the workflow goes
+green, verify `npm view @flyer103/dsh-kian version` and a clean-room
+`npm install @flyer103/dsh-kian` in a temp directory (the registry's packument is the source of
+truth for installability, not the publish response). If the machine routes traffic through a
+caching HTTP proxy, bypass it (`NO_PROXY='*'`) for this check: the proxy can serve a cached
+pre-publish `404` for the package.
