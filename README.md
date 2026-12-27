@@ -171,6 +171,10 @@ normal Kian bubble. The projection is observation only and never drives executio
 An `awaiting_input` worker (parked on a live async job) stays `waiting` and keeps its
 stream open; the completion's `input/admitted` event flips it back to `running` on the
 same worker session.
+`run_job` is followed too: the admitted job session streams as a `job:<id>` fold in the
+same run and registers the worker session each job step dispatches. The Router's ack
+reply no longer ends a run with a live job; step dispatches and evidence verdicts show
+up as `job-step` entries in Trajectory, and the run turns done/failed with the job.
 
 The host keeps a bounded recent-run snapshot on disk
 (`~/.config/kian/dsh-kian-runs.json`, mode 0600) so a plugin restart can still show

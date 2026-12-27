@@ -317,6 +317,7 @@ test('run helpers describe progress, elapsed time and reply matching', () => {
   assert.equal(kian.runDisplayState({ state: 'running' }, undefined, { available: true }), 'running')
   assert.equal(kian.runDisplayState({ state: 'replied', reply: { message_id: 'dsh/a' } }, undefined, { available: true }), 'replying')
   assert.equal(kian.runDisplayState({ state: 'replied', reply: { message_id: 'dsh/a' } }, { seq: 9 }, { available: true }), 'done')
+  assert.equal(kian.runDisplayState({ state: 'running', reply: { message_id: 'dsh/ack' } }, { seq: 9 }, { available: true }), 'running')
   assert.equal(kian.runDisplayState(undefined, undefined, { available: false }), 'unknown')
   assert.equal(kian.runIsActive('running'), true)
   assert.equal(kian.runIsActive('done'), false)

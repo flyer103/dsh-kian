@@ -148,3 +148,64 @@ test('host service exposes an available runs snapshot and persists run history',
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('run_job follows its job session and child worker through the ack reply to the verdict', () => {
+  const JOB = 'job-session'
+  const CHILD = 'job-child-worker'
+  const p = new RunProjection({ now: () => 10_000 })
+  p.applyRouterEvent(ROUTER, input('evt-job', 1000))
+  p.applyRouterEvent(ROUTER, toolCall('call-job', 'run_job', { job: 'code-task', plan: { id: 'code-task', limits: {}, steps: [{ id: 'work', action: 'agent', requires: ['container'] }] } }, 1100))
+  p.applyRouterEvent(ROUTER, toolResult('call-job', { run_id: 'code-task@router:x', session: JOB, plan_digest: 'sha256:x', state: 'admitted', deduplicated: false }, 1200))
+  let snap = p.snapshot({ nowMs: 2000 })
+  assert.equal(snap.runs[0].state, 'running')
+  assert.equal(snap.runs[0].workers[0].worker_id, JOB)
+  assert.equal(snap.runs[0].workers[0].exec_worker, 'job:code-task')
+
+  p.applyWorkerEvent(JOB, {
+    kind: 'thread/started',
+    ts: 1500,
+    seq: 4,
+    bytes: {
+      worker: CHILD,
+      exec_worker: 'vultr-container-1',
+      thread_id: 'th-job',
+      job: { run: 'code-task@router:x', step: 'work', attempt: 1, candidates: ['vultr-container-1'] }
+    }
+  })
+  snap = p.snapshot({ nowMs: 3000 })
+  assert.ok(snap.runs[0].workers.some((worker) => worker.worker_id === CHILD && worker.exec_worker === 'vultr-container-1'))
+  assert.ok(snap.runs[0].steps.some((step) => step.kind === 'job-step' && step.status === 'running' && /vultr-container-1/.test(step.detail)))
+
+  p.applyRouterEvent(ROUTER, toolCall('call-reply', 'reply', { channel: 'dsh', target: { conversation: 'main' }, text: '已受理，正在排队执行' }, 1600))
+  p.applyRouterEvent(ROUTER, toolResult('call-reply', { message_id: 'dsh/ack' }, 1650))
+  snap = p.snapshot({ nowMs: 4000 })
+  assert.equal(snap.runs[0].state, 'running', 'the ack reply does not end a run with a live job')
+
+  p.applyWorkerEvent(CHILD, toolCall('child-1', 'agent_run', { agent: 'pi' }, 2000))
+  p.applyWorkerEvent(CHILD, toolResult('child-1', { status: 'ok', text: 'implemented' }, 2100))
+  p.applyWorkerEvent(CHILD, { kind: 'session/ended', ts: 2200, seq: 20, bytes: { reason: 'completed' } })
+  p.applyWorkerEvent(JOB, {
+    kind: 'evidence/verdict',
+    ts: 2300,
+    seq: 9,
+    bytes: {
+      gate: 'step:work',
+      attempt: 0,
+      passed: true,
+      checks: [{ name: 'final_message_present', passed: true }, { name: 'effect_gate', passed: true, detail: 'read' }],
+      job: { attempt: 1, outcome: 'succeeded', step: 'work', run: 'code-task@router:x' }
+    }
+  })
+  p.applyWorkerEvent(JOB, {
+    kind: 'evidence/verdict',
+    ts: 2400,
+    seq: 10,
+    bytes: { gate: 'run', attempt: 0, passed: true, checks: [{ name: 'work', passed: true }], job: { outcome: 'succeeded', run: 'code-task@router:x' } }
+  })
+  p.applyWorkerEvent(JOB, { kind: 'session/ended', ts: 2500, seq: 11, bytes: { reason: 'completed' } })
+  snap = p.snapshot({ nowMs: 5000 })
+  const job = snap.runs[0].workers.find((worker) => worker.worker_id === JOB)
+  assert.equal(job.state, 'done')
+  assert.ok(snap.runs[0].steps.some((step) => step.kind === 'job-step' && step.status === 'done'))
+  assert.equal(snap.runs[0].state, 'replied')
+})
