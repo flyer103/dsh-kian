@@ -228,7 +228,7 @@ test('parseCountParam rejects non-numeric and unsafe values', () => {
   assert.equal(parseCountParam('9007199254740993', 0).ok, false)
 })
 
-test('apply registers the seven exact routes and a cleanup effect', async () => {
+test('apply registers the eight exact routes and a cleanup effect', async () => {
   const bridge = await startFakeBridge((record, response) => sendBridgeJson(response, 200, { protocol: 1 }))
   const config = await makeConfigDirectory({ bridgeUrl: bridge.url })
   const routes = []
@@ -255,7 +255,7 @@ test('apply registers the seven exact routes and a cleanup effect', async () => 
     else process.env.KIAN_DSH_CONFIG = previous
   }
   try {
-    assert.deepEqual(routes.map((route) => route.path), [ROUTES.health, ROUTES.history, ROUTES.stream, ROUTES.send, ROUTES.workers, ROUTES.stats, ROUTES.runs])
+    assert.deepEqual(routes.map((route) => route.path), [ROUTES.health, ROUTES.history, ROUTES.stream, ROUTES.send, ROUTES.workers, ROUTES.stats, ROUTES.runs, ROUTES.threads])
     assert.ok(routes.every((route) => route.kind === 'exact'))
     assert.deepEqual(effects, ['dsh-kian: routes'])
   } finally {
@@ -338,6 +338,117 @@ test('send forwards text and client_id and passes the bridge envelope back', asy
     response = await call(service, ROUTES.send, makeRequest({ method: 'POST', url: ROUTES.send, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: '   ' }) }))
     assert.equal(response.state.status, 400)
   } finally {
+    await bridge.close()
+    await config.cleanup()
+  }
+})
+
+test('send records an optional thread_id locally without forwarding it to the bridge', async () => {
+  const accepted = { protocol: 1, ok: true, event_id: 'e-thread', seq: 12, created_at_ms: 1300, deduplicated: false }
+  const bridge = await startFakeBridge((record, response) => sendBridgeJson(response, 200, accepted))
+  const { service, config } = await startService(bridge)
+  try {
+    let response = await call(service, ROUTES.send, makeRequest({ method: 'POST', url: ROUTES.send, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'follow up', client_id: 'def', thread_id: 'root-event' }) }))
+    assert.equal(response.state.status, 200)
+    assert.deepEqual(response.json(), accepted)
+    assert.deepEqual(JSON.parse(bridge.requests[0].body), { protocol: 1, conversation: 'main', text: 'follow up', client_id: 'def' })
+
+    response = await call(service, ROUTES.threads, makeRequest({ url: ROUTES.threads }))
+    assert.equal(response.state.status, 200)
+    const threads = response.json()
+    assert.equal(threads.ok, true)
+    assert.deepEqual(threads.thread_of_event, { 'e-thread': 'root-event' })
+    assert.deepEqual(threads.message_threads, {})
+    assert.equal(typeof threads.server_time_ms, 'number')
+
+    for (const threadId of ['', 5, 'x'.repeat(201)]) {
+      response = await call(service, ROUTES.send, makeRequest({ method: 'POST', url: ROUTES.send, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'bad thread', thread_id: threadId }) }))
+      assert.equal(response.state.status, 400)
+      assert.equal(response.json().code, 'bad_request')
+    }
+    response = await call(service, ROUTES.send, makeRequest({ method: 'POST', url: ROUTES.send, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'flat message' }) }))
+    assert.equal(response.state.status, 200)
+    assert.equal(JSON.parse(bridge.requests[1].body).thread_id, undefined)
+
+    response = await call(service, ROUTES.threads, makeRequest({ url: ROUTES.threads, headers: { 'x-dsh-kian': undefined } }))
+    assert.equal(response.state.status, 403)
+  } finally {
+    service.disposeAll()
+    await bridge.close()
+    await config.cleanup()
+  }
+})
+
+test('a deduplicated send does not record a thread mapping for an existing message', async () => {
+  const accepted = { protocol: 1, ok: true, event_id: 'e-existing', seq: 4, created_at_ms: 1000, deduplicated: true }
+  const bridge = await startFakeBridge((record, response) => sendBridgeJson(response, 200, accepted))
+  const { service, config } = await startService(bridge)
+  try {
+    let response = await call(service, ROUTES.send, makeRequest({ method: 'POST', url: ROUTES.send, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'retry', client_id: 'abc', thread_id: 'root-event' }) }))
+    assert.equal(response.state.status, 200)
+    assert.deepEqual(response.json(), accepted)
+    assert.deepEqual(JSON.parse(bridge.requests[0].body), { protocol: 1, conversation: 'main', text: 'retry', client_id: 'abc' })
+    response = await call(service, ROUTES.threads, makeRequest({ url: ROUTES.threads }))
+    assert.deepEqual(response.json().thread_of_event, {})
+  } finally {
+    service.disposeAll()
+    await bridge.close()
+    await config.cleanup()
+  }
+})
+
+test('send records a thread mapping even when client_id is omitted', async () => {
+  const accepted = { protocol: 1, ok: true, event_id: 'e-no-client', seq: 6, created_at_ms: 1600, deduplicated: false }
+  const bridge = await startFakeBridge((record, response) => sendBridgeJson(response, 200, accepted))
+  const { service, config } = await startService(bridge)
+  try {
+    let response = await call(service, ROUTES.send, makeRequest({ method: 'POST', url: ROUTES.send, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'in thread', thread_id: 'root-no-client' }) }))
+    assert.equal(response.state.status, 200)
+    assert.deepEqual(response.json(), accepted)
+    assert.deepEqual(JSON.parse(bridge.requests[0].body), { protocol: 1, conversation: 'main', text: 'in thread' })
+    response = await call(service, ROUTES.threads, makeRequest({ url: ROUTES.threads }))
+    assert.deepEqual(response.json().thread_of_event, { 'e-no-client': 'root-no-client' })
+  } finally {
+    service.disposeAll()
+    await bridge.close()
+    await config.cleanup()
+  }
+})
+
+test('a deduplicated retry recovers the original thread intent for an unacknowledged send', async () => {
+  const accepted = { protocol: 1, ok: true, event_id: 'e-recovered', seq: 5, created_at_ms: 1500, deduplicated: true }
+  let attempts = 0
+  const bridge = await startFakeBridge((record, response) => {
+    attempts += 1
+    if (attempts === 1) {
+      sendBridgeJson(response, 503, { protocol: 1, ok: false, kind: 'bridge_unavailable', detail: 'timed out after insert', retry_safe: true })
+      return
+    }
+    sendBridgeJson(response, 200, accepted)
+  })
+  const { service, config } = await startService(bridge)
+  const send = (threadId, clientId) => call(service, ROUTES.send, makeRequest({
+    method: 'POST',
+    url: ROUTES.send,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ text: 'in thread', client_id: clientId, thread_id: threadId })
+  }))
+  try {
+    let response = await send('root-original', 'retry-abc')
+    assert.equal(response.state.status, 503)
+    response = await send('root-other', 'retry-abc')
+    assert.equal(response.state.status, 200)
+    assert.deepEqual(response.json(), accepted)
+    response = await call(service, ROUTES.threads, makeRequest({ url: ROUTES.threads }))
+    assert.deepEqual(response.json().thread_of_event, { 'e-recovered': 'root-original' })
+
+    response = await send('root-third', 'retry-abc')
+    assert.equal(response.json().deduplicated, true)
+    response = await call(service, ROUTES.threads, makeRequest({ url: ROUTES.threads }))
+    assert.deepEqual(response.json().thread_of_event, { 'e-recovered': 'root-original' })
+    assert.equal(bridge.requests.length, 3)
+  } finally {
+    service.disposeAll()
     await bridge.close()
     await config.cleanup()
   }

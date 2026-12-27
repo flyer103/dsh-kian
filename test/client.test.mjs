@@ -130,6 +130,65 @@ test('mergeRows dedupes by seq and keeps seq order', () => {
   assert.deepEqual(kian.mergeRows(undefined, []), [])
 })
 
+test('buildThreads groups each inbound event as a root with its attributed replies', () => {
+  const rows = [
+    { seq: 1, direction: 'in', event_id: 'root-a', text: 'first' },
+    { seq: 2, direction: 'in', event_id: 'root-b', text: 'second' },
+    { seq: 3, direction: 'out', message_id: 'dsh/a-out', text: 'answer a' },
+    { seq: 4, direction: 'in', event_id: 'reply-a', text: 'follow up' },
+    { seq: 5, direction: 'out', message_id: 'dsh/a-late', text: 'answer follow up' },
+    { seq: 6, direction: 'in', event_id: 'root-c', text: 'third' },
+    { seq: 7, direction: 'out', message_id: 'dsh/unmapped', text: 'no mapping' }
+  ]
+  const threadInfo = {
+    thread_of_event: { 'reply-a': 'root-a' },
+    message_threads: { 'dsh/a-out': 'root-a', 'dsh/a-late': 'root-a' }
+  }
+  const threads = kian.buildThreads(rows, threadInfo)
+  assert.deepEqual(threads.map((thread) => thread.root_id), ['root-a', 'root-b', 'root-c'])
+  assert.deepEqual(threads.map((thread) => thread.root.seq), [1, 2, 6])
+  assert.deepEqual(threads.map((thread) => thread.replies), [3, 0, 1])
+  assert.deepEqual(threads[0].rows.map((row) => row.seq), [1, 3, 4, 5])
+  assert.deepEqual(threads[2].rows.map((row) => row.seq), [6, 7])
+  assert.deepEqual(kian.buildThreads(undefined, null), [])
+})
+
+test('buildThreads keeps roots that fell out of the history window and attaches early outbound rows', () => {
+  const orphan = kian.buildThreads([
+    { seq: 10, direction: 'in', event_id: 'reply-orphan', text: 'reply whose root is older than the window' },
+    { seq: 11, direction: 'out', message_id: 'dsh/orphan-answer', text: 'answer' }
+  ], {
+    thread_of_event: { 'reply-orphan': 'missing-root' },
+    message_threads: { 'dsh/orphan-answer': 'missing-root' }
+  })
+  assert.equal(orphan.length, 1)
+  assert.equal(orphan[0].root_id, 'missing-root')
+  assert.equal(orphan[0].root, null)
+  assert.deepEqual(orphan[0].rows.map((row) => row.seq), [10, 11])
+  assert.equal(orphan[0].replies, 2)
+
+  const early = kian.buildThreads([
+    { seq: 1, direction: 'out', message_id: 'dsh/early', text: 'before any inbound row' },
+    { seq: 2, direction: 'in', event_id: 'root', text: 'root' }
+  ], { thread_of_event: {}, message_threads: {} })
+  assert.equal(early.length, 1)
+  assert.equal(early[0].root_id, 'root')
+  assert.deepEqual(early[0].rows.map((row) => row.seq), [1, 2])
+  assert.equal(early[0].replies, 1)
+})
+
+test('buildThreads puts an unmatched out row in the thread of the most recent inbound row', () => {
+  const threads = kian.buildThreads([
+    { seq: 1, direction: 'in', event_id: 'root-a', text: 'a' },
+    { seq: 2, direction: 'in', event_id: 'root-b', text: 'b' },
+    { seq: 3, direction: 'in', event_id: 'reply-a', text: 'follow up a' },
+    { seq: 4, direction: 'out', message_id: 'dsh/unknown', text: 'answer' }
+  ], { thread_of_event: { 'reply-a': 'root-a' }, message_threads: {} })
+  assert.deepEqual(threads.map((thread) => thread.root_id), ['root-a', 'root-b'])
+  assert.deepEqual(threads[0].rows.map((row) => row.seq), [1, 3, 4])
+  assert.deepEqual(threads[1].rows.map((row) => row.seq), [2])
+})
+
 test('createSseParser splits frames across chunk boundaries', () => {
   const parser = kian.createSseParser()
   assert.deepEqual(parser.push('id: 3'), [])
@@ -382,4 +441,32 @@ test('run card, trajectory and inspector render with a sample run', () => {
   const replied = { ...run, state: 'replied', reply: { message_id: 'dsh/abc', replied_at_ms: 4000 } }
   const doneCard = kian.RunCard({ run: replied, outRow, runsInfo: { available: true }, workers: null, t, onOpen() {} })
   assert.equal(doneCard.type, 'div')
+})
+
+test('the conversation offers Threads and Expand in both mounts', () => {
+  const t = (key) => key
+  const collect = (node, predicate, found = []) => {
+    if (Array.isArray(node)) {
+      for (const item of node) collect(item, predicate, found)
+      return found
+    }
+    if (node === null || typeof node !== 'object') return found
+    if (typeof node.type === 'function') {
+      collect(node.type(node.props), predicate, found)
+      return found
+    }
+    if (predicate(node)) found.push(node)
+    if (node.props !== undefined && node.props !== null) collect(node.props.children, predicate, found)
+    return found
+  }
+  const isClass = (name) => (node) => typeof node.props?.className === 'string' && node.props.className.split(' ').includes(name)
+  for (const compact of [false, true]) {
+    const tree = kian.KianConversation({ runtime: null, t, compact })
+    const toggles = collect(tree, isClass('dk-viewmode'))
+    assert.equal(toggles.length, 1)
+    const buttons = collect(toggles[0], isClass('dk-viewmode-btn'))
+    assert.deepEqual(buttons.map((button) => [].concat(button.props.children).join('')), ['view.threads', 'view.expand'])
+    assert.equal(buttons[0].props['aria-pressed'], false)
+    assert.equal(buttons[1].props['aria-pressed'], true)
+  }
 })
