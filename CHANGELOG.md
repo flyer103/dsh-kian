@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/flyer103/dsh-kian/compare/v0.2.1...v0.3.0) (2026-12-27)
+
+
+### Features
+
+* **ui:** add threads and expand views to the Kian chat ([c070f86](https://github.com/flyer103/dsh-kian/commit/c070f86dcc5d16799961701ca46b1528d281dae2))
+* **ui:** add threads and expand views to the Kian chat ([09126d0](https://github.com/flyer103/dsh-kian/commit/09126d041a319169a3ee66839ccfa657e7b76a2d))
+
 ## [0.2.1](https://github.com/flyer103/dsh-kian/compare/v0.2.0...v0.2.1) (2026-12-27)
 
 
