@@ -1,0 +1,26 @@
+# Changelog
+
+## [0.2.0](https://github.com/flyer103/dsh-kian/compare/v0.1.5...v0.2.0) (2026-12-27)
+
+
+### Features
+
+* **ui:** add run cards, trajectory and activity inspector ([46738cf](https://github.com/flyer103/dsh-kian/commit/46738cf22f8efcb17a06af24f54a3aa1cc459cb5))
+* **ui:** add run cards, trajectory and activity inspector ([1eb3e15](https://github.com/flyer103/dsh-kian/commit/1eb3e15292f3875a4077a4423f9e723d6ac46cb2))
+* **ui:** follow run_job runs and their child worker through the job verdict ([ef1a8db](https://github.com/flyer103/dsh-kian/commit/ef1a8dbe4cb2e2ec765f81cf0f90af5d66feff34))
+* **ui:** follow run_job runs and their child worker through the job verdict ([2d31a21](https://github.com/flyer103/dsh-kian/commit/2d31a21a532aeb66699396696a2594cbfb4fa2e4))
+
+
+### Bug Fixes
+
+* **ui:** drop the duplicate online-worker badge from the main panel ([7f2eab4](https://github.com/flyer103/dsh-kian/commit/7f2eab472faf9e2e2dfd83a033eb9a934ab97e80))
+* **ui:** drop the duplicate online-worker badge from the main panel ([d832009](https://github.com/flyer103/dsh-kian/commit/d8320093bd66b6d866794a58f3962fc313c17753))
+* **ui:** enlarge the Kian activity inspector text ([1c0a4a4](https://github.com/flyer103/dsh-kian/commit/1c0a4a40e4716afafa2fbdc44129cffd2b874f9e))
+* **ui:** enlarge the Kian activity inspector text ([d1b2d34](https://github.com/flyer103/dsh-kian/commit/d1b2d3452c11af92bdbf80ea03789528951ee930))
+* **ui:** hide offline ephemeral pool workers from the worker list ([c79739b](https://github.com/flyer103/dsh-kian/commit/c79739b137ddf19ad2b557f0dcb2e2ccd551047c))
+* **ui:** hide offline ephemeral pool workers from the worker list ([dcdeccc](https://github.com/flyer103/dsh-kian/commit/dcdeccc57893dcbfd27210b7a78071bd1b16c526))
+* **ui:** keep parked async workers waiting instead of ending the stream ([e03b766](https://github.com/flyer103/dsh-kian/commit/e03b766c32218839b1d3c39a4cbcbe4dc585bd50))
+* **ui:** keep parked async workers waiting instead of ending the stream ([0ec4ba7](https://github.com/flyer103/dsh-kian/commit/0ec4ba7e0d88173609f7ee1d897dd2e4527f0b43))
+* **ui:** localize the job chip state label ([8d08fa6](https://github.com/flyer103/dsh-kian/commit/8d08fa63a949ff943a8fe79716791e2e16162a0e))
+* **ui:** scroll chat to latest after trajectory and drop duplicate usage footer ([6770359](https://github.com/flyer103/dsh-kian/commit/6770359ccdbf89542167b0ad316eea034a9853fd))
+* **ui:** scroll chat to latest after trajectory and drop duplicate usage footer ([4e504e6](https://github.com/flyer103/dsh-kian/commit/4e504e65336d2694d8ba807e73fabfc39e8789f5))
