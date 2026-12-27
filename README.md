@@ -180,6 +180,10 @@ same worker session.
 same run and registers the worker session each job step dispatches. The Router's ack
 reply no longer ends a run with a live job; step dispatches and evidence verdicts show
 up as `job-step` entries in Trajectory, and the run turns done/failed with the job.
+When the Router calls `run_job` in a turn with no open DSH run (for example, while
+handling a worker completion report), the job attaches to the most recent DSH run so it
+still appears in the inspector. Host-side projection changes need a full DSH restart,
+not just a renderer reload.
 
 The host keeps a bounded recent-run snapshot on disk
 (`~/.config/kian/dsh-kian-runs.json`, mode 0600) so a plugin restart can still show

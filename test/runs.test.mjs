@@ -209,3 +209,22 @@ test('run_job follows its job session and child worker through the ack reply to 
   assert.ok(snap.runs[0].steps.some((step) => step.kind === 'job-step' && step.status === 'done'))
   assert.equal(snap.runs[0].state, 'replied')
 })
+
+test('a run_job submitted outside an open DSH run attaches to the latest DSH run', () => {
+  const JOB = 'job-session-late'
+  const p = new RunProjection({ now: () => 10_000 })
+  p.applyRouterEvent(ROUTER, input('evt-old', 1000))
+  p.applyRouterEvent(ROUTER, toolCall('old-reply', 'reply', { channel: 'dsh', target: { conversation: 'main' }, text: 'answered' }, 1100))
+  p.applyRouterEvent(ROUTER, toolResult('old-reply', { message_id: 'dsh/old' }, 1150))
+  assert.equal(p.snapshot({ nowMs: 2000 }).runs[0].state, 'replied')
+
+  p.applyRouterEvent(ROUTER, { kind: 'input/admitted', ts: 1200, seq: 1200, bytes: { status: 'completed', summary: { text: 'worker report' } } })
+  p.applyRouterEvent(ROUTER, toolCall('job-call', 'run_job', { job: 'code-task', plan: { id: 'code-task', limits: {}, steps: [{ id: 'work', requires: ['container'] }] } }, 1300))
+  p.applyRouterEvent(ROUTER, toolResult('job-call', { run_id: 'code-task@router:y', session: JOB, plan_digest: 'sha256:y', state: 'admitted' }, 1350))
+  const snap = p.snapshot({ nowMs: 2000 })
+  assert.equal(snap.runs.length, 1)
+  assert.equal(snap.runs[0].event_id, 'evt-old')
+  assert.equal(snap.runs[0].state, 'running')
+  assert.ok(snap.runs[0].steps.some((step) => step.title === 'run_job'))
+  assert.ok(snap.runs[0].workers.some((worker) => worker.worker_id === JOB))
+})
