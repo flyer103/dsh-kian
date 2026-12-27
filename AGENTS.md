@@ -70,24 +70,27 @@ semantics; their metric definitions and the no-cost decision live in the README.
 
 ## Release process
 
-A merge to `main` is the release: `.github/workflows/release.yml` runs on every push to `main`
-and performs these steps. Never tag, release or publish by hand, and never re-push an
-already-published version — bump it instead.
+Releases are managed by Release Please. `.github/workflows/release.yml` runs on every push to
+`main`: it runs `npm run check` and `npm test`, then release-please reads the Conventional
+Commits since the last tag and opens or updates a Release PR that bumps `package.json`,
+`dsh.plugin.json`, the version-marked install line in `README.md`, and writes `CHANGELOG.md`.
+Nothing is published yet. Merging that Release PR triggers the same workflow: release-please
+creates the `vX.Y.Z` tag and GitHub release, and the workflow publishes the version to npm
+through Trusted Publishing (GitHub OIDC, no `NPM_TOKEN`) when the registry does not have it yet.
+Never bump versions, tag, release or publish by hand.
 
-1. Bump `version` in `package.json` and `dsh.plugin.json` together; the workflow requires them
-   to match.
-2. Commit `chore: release X.Y.Z`.
-3. Add `.github/release-notes/vX.Y.Z.md` with the release body in the same change. An optional
-   first line `# vX.Y.Z — <one-line title>` becomes the release title; the rest is the body,
-   carrying a summary, `## What changed`, `## Verification` (level-accurate, with explicit
-   not-verified items) and `## Install`. Without the file the body is generated from commits.
-4. Merge the change into `main`. The workflow runs `npm run check` and `npm test`, publishes to
-   npm through Trusted Publishing (GitHub OIDC, no `NPM_TOKEN`), and creates the tag and the
-   `vX.Y.Z` GitHub release when it does not exist yet.
-
-Release notes are written at release time; there is no changelog file. After the workflow goes
-green, verify `npm view @flyer103/dsh-kian version` and a clean-room
-`npm install @flyer103/dsh-kian` in a temp directory (the registry's packument is the source of
-truth for installability, not the publish response). If the machine routes traffic through a
-caching HTTP proxy, bypass it (`NO_PROXY='*'`) for this check: the proxy can serve a cached
-pre-publish `404` for the package.
+- Write commits as Conventional Commits: `fix:` bumps patch, `feat:` bumps minor, `feat!:` or
+  `BREAKING CHANGE:` bumps major; commits that do not match (docs, chore, ci) do not trigger a
+  release.
+- Release notes are generated from those commit messages. Edit the Release PR body before
+  merging to add release-time detail (level-accurate Verification, explicitly not verified
+  items, Install). There is no hand-written notes file.
+- Lines marked `x-release-please-version` carry the package version in docs; edit such a line
+  only while keeping the marker on it. The historical verification note in `README.md` that
+  mentions an old version is not a version reference and must not get the marker.
+- After the workflow goes green, verify `npm view @flyer103/dsh-kian version` and a clean-room
+  `npm install @flyer103/dsh-kian` in a temp directory (the registry's packument is the source
+  of truth for installability, not the publish response). If the machine routes traffic through
+  a caching HTTP proxy, bypass it (`NO_PROXY='*'`): the proxy can serve a cached pre-publish
+  `404`.
+- Do not commit, tag, push or publish without an explicit request.
