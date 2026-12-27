@@ -100,6 +100,28 @@ test('progress helpers summarize phase and text honestly', () => {
   assert.equal(agentProgressDetail({ status: 'pending' }), 'status=pending')
 })
 
+test('awaiting_input keeps a worker live until the async completion resumes it', () => {
+  const p = new RunProjection({ now: () => 5000 })
+  p.applyRouterEvent(ROUTER, input('evt-park', 1000))
+  p.applyRouterEvent(ROUTER, toolCall('spawn', 'spawn_worker', { exec_worker: 'vultr-builder' }, 1100))
+  p.applyRouterEvent(ROUTER, toolResult('spawn', { status: 'dispatched', worker: WORKER, exec_worker: 'vultr-builder' }, 1200))
+  p.applyWorkerEvent(WORKER, toolCall('wc-start', 'agent_start', { agent: 'pi', prompt: 'implement' }, 2000))
+  p.applyWorkerEvent(WORKER, toolResult('wc-start', { status: 'started', job_id: 'job-park' }, 2050))
+  p.applyWorkerEvent(WORKER, { kind: 'session/ended', ts: 2100, seq: 2100, reason: 'awaiting_input', bytes: {} })
+  let snap = p.snapshot({ nowMs: 3000 })
+  assert.equal(snap.runs[0].workers[0].state, 'waiting')
+  assert.equal(snap.runs[0].state, 'waiting')
+  assert.equal(p.workers.get(WORKER).terminated, false, 'the worker stream stays open for the resume')
+  p.applyWorkerEvent(WORKER, {
+    kind: 'input/admitted',
+    ts: 4000,
+    seq: 4000,
+    bytes: { content: { kian: { type: 'async_result', job_id: 'job-park', status: 'done' }, text: 'finished' } }
+  })
+  snap = p.snapshot({ nowMs: 5000 })
+  assert.equal(snap.runs[0].workers[0].state, 'running')
+})
+
 test('host service exposes an available runs snapshot and persists run history', () => {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-kian-runs-'))
   try {
