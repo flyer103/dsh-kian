@@ -563,3 +563,97 @@ test('the conversation offers Threads and Expand in both mounts', () => {
     assert.equal(buttons[1].props['aria-pressed'], true)
   }
 })
+
+test('the redesigned conversation renders a header, navigation, unified composer and welcome empty state', () => {
+  const t = (key) => key
+  const collect = (node, predicate, found = []) => {
+    if (Array.isArray(node)) {
+      for (const item of node) collect(item, predicate, found)
+      return found
+    }
+    if (node === null || typeof node !== 'object') return found
+    if (typeof node.type === 'function') {
+      collect(node.type(node.props), predicate, found)
+      return found
+    }
+    if (predicate(node)) found.push(node)
+    if (node.props !== undefined && node.props !== null) collect(node.props.children, predicate, found)
+    return found
+  }
+  const isClass = (name) => (node) => typeof node.props?.className === 'string' && node.props.className.split(' ').includes(name)
+  const textOf = (node) => {
+    if (node === null || node === undefined) return ''
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).join('')
+    if (typeof node === 'object' && node.props !== undefined && node.props !== null) return textOf(node.props.children)
+    return ''
+  }
+  const main = kian.KianConversation({ runtime: null, t, compact: false })
+  assert.equal(collect(main, isClass('dk-header')).length, 1)
+  assert.deepEqual(collect(main, isClass('dk-tab')).map(textOf), ['tabs.chat', 'tabs.trajectory', 'tabs.activity'])
+  assert.equal(collect(main, isClass('dk-tab-activity')).length, 1)
+  assert.equal(collect(main, isClass('dk-activity-toggle')).length, 1)
+  assert.equal(collect(main, isClass('dk-workers')).length, 1)
+  assert.equal(collect(main, isClass('dk-composer-box')).length, 1)
+  assert.equal(textOf(collect(main, isClass('dk-empty-title'))[0]), 'panel.emptyTitle')
+  assert.equal(textOf(collect(main, isClass('dk-empty-hint'))[0]), 'panel.emptyHint')
+
+  const compact = kian.KianConversation({ runtime: null, t, compact: true })
+  assert.equal(collect(compact, isClass('dk-header')).length, 1)
+  assert.equal(collect(compact, isClass('dk-tabs')).length, 0)
+  assert.equal(collect(compact, isClass('dk-activity-toggle')).length, 1)
+  assert.equal(collect(compact, isClass('dk-composer-box')).length, 1)
+})
+
+test('the inspector hides empty secondary sections and collapses other channels', () => {
+  const t = (key) => key
+  const collect = (node, predicate, found = []) => {
+    if (Array.isArray(node)) {
+      for (const item of node) collect(item, predicate, found)
+      return found
+    }
+    if (node === null || typeof node !== 'object') return found
+    if (typeof node.type === 'function') {
+      collect(node.type(node.props), predicate, found)
+      return found
+    }
+    if (predicate(node)) found.push(node)
+    if (node.props !== undefined && node.props !== null) collect(node.props.children, predicate, found)
+    return found
+  }
+  const isClass = (name) => (node) => typeof node.props?.className === 'string' && node.props.className.split(' ').includes(name)
+  const workers = { now_ms: 1, workers: [{ id: 'mac-mini', state: 'online', activity: 'idle' }] }
+  const empty = kian.KianInspector({ runs: [], workers, stats: null, runsInfo: { available: true, other_channels: [] }, outByMessageId: new Map(), t })
+  assert.equal(collect(empty, isClass('dk-insp-sec')).length, 2)
+  assert.equal(collect(empty, isClass('dk-disclosure')).length, 0)
+
+  const full = kian.KianInspector({
+    runs: [{ event_id: 'e1', state: 'running', elapsed_ms: 1, workers: [], steps: [], agent_jobs: [{ job_id: 'j1', agent: 'pi', status: 'inflight', text: 'work' }], reply: null }],
+    workers,
+    stats: { ok: true, available: true, turns: 1, steps: 1, tokens: { input: 10, output: 5, cache_hit: 0, cache_miss: 0, reasoning: 0, total: 15 } },
+    runsInfo: { available: true, other_channels: [{ channel: 'feishu', count: 2 }] },
+    outByMessageId: new Map(),
+    t
+  })
+  assert.equal(collect(full, isClass('dk-insp-sec')).length, 4)
+  assert.equal(collect(full, isClass('dk-disclosure')).length, 1)
+})
+
+test('the run card keeps completed runs quiet and the hidden inspector class is opt-in', () => {
+  const t = (key) => key
+  const replied = {
+    event_id: 'evt-1',
+    state: 'replied',
+    admitted_at_ms: 1000,
+    elapsed_ms: 2000,
+    workers: [{ worker_id: 'w1', exec_worker: 'mac-mini', state: 'done' }],
+    latest_step: { title: 'agent_status', detail: 'done', status: 'done' },
+    steps: [{ id: 's1', layer: 'router', kind: 'spawn', title: 'spawn_worker', status: 'done', started_at_ms: 1, ended_at_ms: 2 }],
+    agent_jobs: [],
+    reply: { message_id: 'dsh/abc', replied_at_ms: 3000 }
+  }
+  const card = kian.RunCard({ run: replied, outRow: { seq: 1 }, runsInfo: { available: true }, workers: null, t, onOpen() {} })
+  assert.match(card.props.className, /dk-run-card-done/)
+  const inspector = kian.KianInspector({ runs: [], workers: null, stats: null, runsInfo: { available: true }, outByMessageId: new Map(), hidden: true, t })
+  assert.equal(inspector.props.className, 'dk-inspector dk-inspector-hidden')
+})
