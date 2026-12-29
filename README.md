@@ -103,7 +103,12 @@ deduped by `seq`.
 ## Behaviour
 
 - User `in` rows and Router `out` rows render as bubbles; text keeps newlines
-  (`white-space: pre-wrap`) and each bubble carries a local timestamp.
+  (`white-space: pre-wrap`) with a local timestamp. Consecutive rows from the same
+  direction are grouped (the repeated sender label is dropped and spacing tightens).
+- The shared top bar carries the Kian brand/status, the main panel's segmented
+  `Chat` / `Trajectory` navigation, the live worker badge (both mounts), the
+  `Threads` / `Expand` toggle and the Activity control. A welcome empty state
+  explains the first action and points at Activity.
 - History loads `GET /dsh-kian/api/history?since_seq=0&limit=200`, then
   `GET /dsh-kian/api/stream?since_seq=<last>` serves SSE frames (`id: <seq>` plus a
   JSON `data:` row) with a 15 s heartbeat comment.
@@ -112,7 +117,7 @@ deduped by `seq`.
 - A failed send keeps the text and reuses the same `client_id` on retry, so the bridge
   deduplicates a retried message.
 - A 10 s health poll drives an unreachable-bridge banner.
-- The compact right-sidebar mount keeps a worker badge in its status bar that polls
+- The worker badge in the header polls
   `/dsh-kian/api/workers` every 10 s and colours itself by liveness only: green when
   every worker is online, amber when a worker is draining or the board is mixed, grey when
   no worker is online or none is known, and red when the board cannot be read. Its text
@@ -125,22 +130,26 @@ deduped by `seq`.
   carries the unknown label, and a missing `activity` field from an older kian omits the
   activity label rather than reading as idle. While the proxy, the kian deployment or its
   tunnel is down the badge reads `workers unknown` in red — never a zero count — and that
-  failure never changes the bridge status line. The main panel does not repeat this badge:
-  its Kian activity inspector lists each worker's state and, when the board reports it,
-  activity with the same rules.
+  failure never changes the bridge status line. Both mounts share this header badge; the Kian
+  activity panel additionally lists each worker's state, activity and agent chips.
 - Auto-scaled pool workers declare the `pool.ephemeral` capability and are hidden from
   the worker list while they are offline; the Kian registry keeps their ids for queued
   placement and the pool scales them back to online on demand. Manually configured
   long-lived workers keep showing their online/offline state.
 - The main panel shows turns, steps, output tokens per second, total tokens and cache
-  hit rate in the right activity inspector's Usage section; the compact right-sidebar
+  hit rate in the right activity panel's Usage section; the compact right-sidebar
   mount keeps the under-composer usage footer because it has no inspector. Figures
   refresh every 5 s from `/dsh-kian/api/stats` and disappear while unavailable.
 - Each `in` message gets a Run Card from `/dsh-kian/api/runs` (polled every 1 s):
   `sent → accepted → routing → dispatched → running → returning → replying → done`
   plus `unknown/failed`, elapsed time, worker chips and the latest step. The main
-  panel adds `Chat` / `Trajectory` tabs and a read-only inspector (Now, Workers,
-  Background agents, recent other-channel counts, Usage). Trajectory expands a
+  panel adds `Chat` / `Trajectory` tabs and a read-only Activity panel (Now,
+  Workers, Background agents, recent other-channel counts, Usage). The panel is
+  progressive: empty secondary sections are not rendered, Background agents appears only
+  while jobs are active, and other-channel counts fold into a disclosure row. On a wide
+  container the panel is a docked, collapsible sidebar; below 1040px it becomes an
+  `Activity` tab instead of disappearing, and the compact mount opens it as a sheet.
+  Trajectory expands a
   selected run into router and worker steps, including `agent_status` progress
   results when a worker polls an `agent_start` job. An unavailable kian read
   surface renders `unknown`, never a fabricated progress percentage.
@@ -156,6 +165,9 @@ deduped by `seq`.
   forwards `thread_id` to the bridge, so Kian still sees one DSH conversation.
 - Scope: no editing, deleting, reactions, read receipts, typing indicators,
   attachments, or worker release/interrupt actions (the badge is display-only).
+- Layout tokens follow a consistent type/spacing scale, state colours use the DSH semantic
+  tokens, icons are inline SVGs, focus-visible rings cover interactive controls, and
+  transitions respect `prefers-reduced-motion`.
 
 ## Session usage footer
 
@@ -310,6 +322,26 @@ and returned to `2 online` when the forward came back. Across a serve restart th
 stayed reachable and the observable change was `declaration_stale: true` flipping to
 `false`; no `0` was ever shown.
 
+The redesigned layout was observed in a live DSH desktop window (0.4.1-alpha.1) after
+hot-loading the client bundle: at a wide window the header, segmented Chat/Trajectory
+navigation, shared worker badge, Activity sidebar (Now, Workers with agent chips,
+Background agents, Usage), quiet single-line completed Run Cards, grouped consecutive
+messages, modern composer and welcome empty state rendered, and clicking `Activity`
+collapsed the sidebar so the conversation expanded. The same real DSH runtime was then
+exercised with temporarily constrained panel widths: at 860px the `Activity` tab appeared
+and showed the full-width activity panel; at 500px with the compact prop the compact header,
+footer and Activity sheet rendered and opened; at 700px the Trajectory tab stacked the run
+list above the step detail. The temporary overrides were removed and the main checkout
+restored afterwards.
+
+Light and dark themes were checked against the actual DSH palette tokens (not a stand-in
+palette): secondary, tertiary, warning and error text were adjusted to keep WCAG AA contrast
+(≥ 4.5:1) on the DSH base and module surfaces in both themes, and the pair was rendered at
+1280px, 860px and 500px in headless Chrome. A synthetic long-history page with 2000
+messages and 1000 Run Cards produced 15,773 DOM nodes, constructed its tree in ~68 ms, and
+reached DOMContentLoaded in ~15 ms in headless Chrome; real DSH React reconciliation and
+scroll FPS at that size were not benchmarked.
+
 The worker `activity` field was observed in a live DSH desktop window (0.4.1-alpha.1) after
 hot-loading the new client bundle: the main panel inspector rendered `online · idle` for
 `mac-mini` and `vultr-builder`, then switched `mac-mini` to `online · busy` while
@@ -330,7 +362,9 @@ touches the bridge.
 Still unverified: the footer hover breakdown (native title, not captured), the badge
 hover/focus member list (only the collapsed text is proven),
 a live `draining`/`offline` transition, the compact badge's live busy text and an
-`offline · busy` label in a DSH window, neither mount against a long
+`offline · busy` label in a DSH window, the actual right-sidebar tab slot was not reopened
+(the same compact component was exercised in the live DSH runtime via the compact prop at
+500px), interactive scroll/reconciliation performance with thousands of rows inside DSH, neither mount against a long
 (multi-thousand row) history, the typed `approve <code>` confirmation surface, and the
 0.1.2 health-poll status
 fix in a reloaded window. The Run Card / Trajectory / activity inspector and run-history
