@@ -257,6 +257,7 @@ test('summarizeWorkers is unknown until a live board arrives', () => {
     assert.equal(summary.known, false)
     assert.equal(summary.online, null)
     assert.equal(summary.draining, null)
+    assert.equal(summary.busy, null)
     assert.equal(summary.total, null)
     assert.deepEqual(summary.rows, [])
   }
@@ -287,8 +288,42 @@ test('summarizeWorkers counts states and derives age from now_ms', () => {
   ])
 })
 
+test('summarizeWorkers keeps valid activity values, counts busy rows and drops missing or invalid ones', () => {
+  const summary = kian.summarizeWorkers({
+    now_ms: 1000,
+    workers: [
+      { id: 'a', state: 'online', activity: 'busy' },
+      { id: 'b', state: 'online', activity: 'idle' },
+      { id: 'c', state: 'offline', activity: 'busy' },
+      { id: 'd', state: 'draining', activity: 'unknown' },
+      { id: 'e', state: 'online' },
+      { id: 'f', state: 'online', activity: 'BUSY' },
+      { id: 'g', state: 'online', activity: null },
+      { id: 'h', state: 'offline', activity: 'busy', capabilities: ['pool.ephemeral'] }
+    ]
+  })
+  assert.equal(summary.known, true)
+  assert.equal(summary.total, 7)
+  assert.equal(summary.busy, 2)
+  assert.deepEqual(summary.rows.map((row) => [row.id, row.state, row.activity]), [
+    ['a', 'online', 'busy'],
+    ['b', 'online', 'idle'],
+    ['c', 'offline', 'busy'],
+    ['d', 'draining', 'unknown'],
+    ['e', 'online', null],
+    ['f', 'online', null],
+    ['g', 'online', null]
+  ])
+  const missing = kian.summarizeWorkers({ now_ms: 1, workers: [{ id: 'only', state: 'online' }] })
+  assert.equal(missing.rows[0].activity, null)
+  assert.equal(missing.busy, 0)
+  const explicitUnknown = kian.summarizeWorkers({ now_ms: 1, workers: [{ id: 'only', state: 'online', activity: 'unknown' }] })
+  assert.equal(explicitUnknown.rows[0].activity, 'unknown')
+  assert.equal(explicitUnknown.busy, 0)
+})
+
 test('workerBadgeText reads unknown or no-workers instead of counts', () => {
-  const t = (key) => ({ 'workers.unknown': 'unknown', 'workers.none': 'none', 'workers.onlineWord': 'online', 'workers.drainingWord': 'draining' })[key] ?? key
+  const t = (key) => ({ 'workers.unknown': 'unknown', 'workers.none': 'none', 'workers.onlineWord': 'online', 'workers.drainingWord': 'draining', 'workers.busyWord': 'busy' })[key] ?? key
   assert.equal(kian.workerBadgeText(kian.summarizeWorkers(null), t), 'unknown')
   assert.equal(kian.workerBadgeText(kian.summarizeWorkers({ now_ms: 1, workers: [] }), t), 'none')
   const one = kian.summarizeWorkers({ now_ms: 1, workers: [{ id: 'a', state: 'online' }] })
@@ -297,6 +332,16 @@ test('workerBadgeText reads unknown or no-workers instead of counts', () => {
   assert.equal(kian.workerBadgeText(mixed, t), '1 online · 1 draining')
   const drainingOnly = kian.summarizeWorkers({ now_ms: 1, workers: [{ id: 'b', state: 'draining' }] })
   assert.equal(kian.workerBadgeText(drainingOnly, t), '1 draining')
+  const idle = kian.summarizeWorkers({ now_ms: 1, workers: [{ id: 'a', state: 'online', activity: 'idle' }, { id: 'b', state: 'online', activity: 'idle' }] })
+  assert.equal(kian.workerBadgeText(idle, t), '2 online')
+  const busy = kian.summarizeWorkers({ now_ms: 1, workers: [{ id: 'a', state: 'online', activity: 'busy' }, { id: 'b', state: 'online', activity: 'idle' }] })
+  assert.equal(kian.workerBadgeText(busy, t), '2 online · 1 busy')
+  const changed = kian.summarizeWorkers({ now_ms: 1, workers: [{ id: 'a', state: 'online', activity: 'busy' }, { id: 'b', state: 'draining', activity: 'idle' }] })
+  assert.equal(kian.workerBadgeText(changed, t), '1 online · 1 draining · 1 busy')
+  const offlineBusy = kian.summarizeWorkers({ now_ms: 1, workers: [{ id: 'a', state: 'offline', activity: 'busy' }] })
+  assert.equal(kian.workerBadgeText(offlineBusy, t), '0 online · 1 busy')
+  const unknownActivity = kian.summarizeWorkers({ now_ms: 1, workers: [{ id: 'a', state: 'online', activity: 'unknown' }] })
+  assert.equal(kian.workerBadgeText(unknownActivity, t), '1 online')
 })
 
 test('offline ephemeral pool workers are hidden while manual workers keep their state', () => {
@@ -326,6 +371,54 @@ test('workerBadgeTone colours success, warning, idle and error honestly', () => 
   assert.equal(kian.workerBadgeTone(summarize([{ id: 'a', state: 'online' }, { id: 'b', state: 'draining' }])), 'attention')
   assert.equal(kian.workerBadgeTone(summarize([{ id: 'b', state: 'draining' }])), 'attention')
   assert.equal(kian.workerBadgeTone(summarize([{ id: 'c', state: 'paused' }])), 'offline')
+  assert.equal(kian.workerBadgeTone(summarize([{ id: 'a', state: 'online', activity: 'busy' }, { id: 'b', state: 'online', activity: 'idle' }])), 'online')
+  assert.equal(kian.workerBadgeTone(summarize([{ id: 'a', state: 'online', activity: 'busy' }, { id: 'b', state: 'offline', activity: 'idle' }])), 'partial')
+  assert.equal(kian.workerBadgeTone(summarize([{ id: 'a', state: 'offline', activity: 'busy' }])), 'offline')
+  assert.equal(kian.workerBadgeTone(summarize([{ id: 'a', state: 'draining', activity: 'busy' }])), 'attention')
+})
+
+test('worker rows render activity only when the board reports it', () => {
+  const t = (key) => ({
+    'workers.onlineWord': 'online',
+    'workers.busyWord': 'busy',
+    'workers.state.online': 'online',
+    'workers.state.offline': 'offline',
+    'workers.activity.busy': 'busy',
+    'workers.activity.unknown': 'unknown'
+  })[key] ?? key
+  const collect = (node, predicate, found = []) => {
+    if (Array.isArray(node)) {
+      for (const item of node) collect(item, predicate, found)
+      return found
+    }
+    if (node === null || typeof node !== 'object') return found
+    if (typeof node.type === 'function') {
+      collect(node.type(node.props), predicate, found)
+      return found
+    }
+    if (predicate(node)) found.push(node)
+    if (node.props !== undefined && node.props !== null) collect(node.props.children, predicate, found)
+    return found
+  }
+  const isClass = (name) => (node) => typeof node.props?.className === 'string' && node.props.className.split(' ').includes(name)
+  const workers = {
+    now_ms: 1,
+    workers: [
+      { id: 'mac-mini', state: 'offline', activity: 'busy' },
+      { id: 'vps', state: 'online', activity: 'unknown' },
+      { id: 'old', state: 'online' }
+    ]
+  }
+  const inspector = kian.KianInspector({ runs: [], workers, stats: null, runsInfo: { available: true }, outByMessageId: new Map(), t })
+  const activities = collect(inspector, (node) => typeof node.props?.className === 'string' && node.props.className.startsWith('dk-worker-activity'))
+  assert.deepEqual(activities.map((node) => [node.props.className, [].concat(node.props.children).join('')]), [
+    ['dk-worker-activity dk-worker-activity-busy', '· busy'],
+    ['dk-worker-activity dk-worker-activity-unknown', '· unknown']
+  ])
+  const badge = kian.WorkerBadge({ workers, t })
+  assert.equal([].concat(collect(badge, isClass('dk-workers-label'))[0].props.children).join(''), '2 online · 1 busy')
+  const idleWorkers = { now_ms: 1, workers: [{ id: 'mac-mini', state: 'online', activity: 'idle' }] }
+  assert.equal([].concat(collect(kian.WorkerBadge({ workers: idleWorkers, t }), isClass('dk-workers-label'))[0].props.children).join(''), '1 online')
 })
 
 test('formatWorkerAge renders compact ages', () => {
