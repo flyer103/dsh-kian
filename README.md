@@ -113,14 +113,21 @@ deduped by `seq`.
   deduplicates a retried message.
 - A 10 s health poll drives an unreachable-bridge banner.
 - The compact right-sidebar mount keeps a worker badge in its status bar that polls
-  `/dsh-kian/api/workers` every 10 s and colours itself by board state: green when every
-  worker is online, amber when a worker is draining or the board is mixed, grey when no
-  worker is online or none is known, and red when the board cannot be read. Hovering or
-  focusing it lists each known worker (id, live state, sample age from `now_ms`, and a
-  stale-declaration marker) in the same colours. While the proxy, the kian deployment or
-  its tunnel is down the badge reads `workers unknown` in red — never a zero count — and
-  that failure never changes the bridge status line. The main panel does not repeat this
-  badge: its Kian activity inspector already lists workers and their states.
+  `/dsh-kian/api/workers` every 10 s and colours itself by liveness only: green when
+  every worker is online, amber when a worker is draining or the board is mixed, grey when
+  no worker is online or none is known, and red when the board cannot be read. Its text
+  keeps the online/draining counts and appends a busy count only when at least one row
+  reports `activity: "busy"` (for example `2 online · 1 busy`); busy never changes the
+  badge tone. Hovering or focusing it lists each known worker (id, live state, sample age
+  from `now_ms`, a stale-declaration marker, and `state · activity` when the row carries
+  `activity`) in the same liveness colours. An explicit `activity` (`busy`, `idle` or
+  `unknown`) is rendered as reported — including `offline · busy` — an explicit `unknown`
+  carries the unknown label, and a missing `activity` field from an older kian omits the
+  activity label rather than reading as idle. While the proxy, the kian deployment or its
+  tunnel is down the badge reads `workers unknown` in red — never a zero count — and that
+  failure never changes the bridge status line. The main panel does not repeat this badge:
+  its Kian activity inspector lists each worker's state and, when the board reports it,
+  activity with the same rules.
 - Auto-scaled pool workers declare the `pool.ephemeral` capability and are hidden from
   the worker list while they are offline; the Kian registry keeps their ids for queued
   placement and the pool scales them back to online on demand. Manually configured
@@ -303,6 +310,17 @@ and returned to `2 online` when the forward came back. Across a serve restart th
 stayed reachable and the observable change was `declaration_stale: true` flipping to
 `false`; no `0` was ever shown.
 
+The worker `activity` field was observed in a live DSH desktop window (0.4.1-alpha.1) after
+hot-loading the new client bundle: the main panel inspector rendered `online · idle` for
+`mac-mini` and `vultr-builder`, then switched `mac-mini` to `online · busy` while
+`GET /workers` reported the same state during a real worker delegation (sampled
+`online/idle → online/busy → online/idle`). The client suite also loads `lib/client.js` with stub
+React and asserts activity parsing (valid values kept, missing/invalid dropped, busy rows counted),
+the badge text with and without busy, the liveness-only tone, and the worker activity labels in the
+inspector and badge rendering. The compact badge's busy text and an `offline · busy` label were not
+observed live in DSH (the live `offline · busy` board row was an offline `pool.ephemeral` worker,
+which the panel hides by design).
+
 The session usage footer is observed in a reloaded DSH window (0.1.5): the panel rendered
 `16 turns · 53 steps · 155 tok/s | 323.3K tok · 91% cache hit`, matching
 `GET /dsh-kian/api/stats` at the same moment (turns 16, steps 53, 154.9 tok/s,
@@ -311,8 +329,10 @@ touches the bridge.
 
 Still unverified: the footer hover breakdown (native title, not captured), the badge
 hover/focus member list (only the collapsed text is proven),
-a live `draining`/`offline` transition, neither mount against a long (multi-thousand row)
-history, the typed `approve <code>` confirmation surface, and the 0.1.2 health-poll status
+a live `draining`/`offline` transition, the compact badge's live busy text and an
+`offline · busy` label in a DSH window, neither mount against a long
+(multi-thousand row) history, the typed `approve <code>` confirmation surface, and the
+0.1.2 health-poll status
 fix in a reloaded window. The Run Card / Trajectory / activity inspector and run-history
 persistence are not yet observed in a live DSH window; the automated tests above are
 unit/contract level only. The worker `agent_status` progress path requires a worker to
