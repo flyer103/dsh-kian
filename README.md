@@ -124,8 +124,11 @@ deduped by `seq`.
   keeps the online/draining counts and appends a busy count only when at least one row
   reports `activity: "busy"` (for example `2 online · 1 busy`); busy never changes the
   badge tone. Hovering or focusing it lists each known worker (id, live state, sample age
-  from `now_ms`, a stale-declaration marker, and `state · activity` when the row carries
-  `activity`) in the same liveness colours. An explicit `activity` (`busy`, `idle` or
+  from `now_ms`, a stale-declaration marker, and `state` plus `activity` when the row carries
+  `activity`); liveness keeps its colours and the activity word is a rounded chip styled on
+  its own: `busy` is filled with accent blue and contrasting text, `idle` is a muted neutral
+  outline chip and `unknown` keeps the error tint, so busy and idle read differently at a
+  glance in both themes. An explicit `activity` (`busy`, `idle` or
   `unknown`) is rendered as reported — including `offline · busy` — an explicit `unknown`
   carries the unknown label, and a missing `activity` field from an older kian omits the
   activity label rather than reading as idle. While the proxy, the kian deployment or its
@@ -352,6 +355,15 @@ the badge text with and without busy, the liveness-only tone, and the worker act
 inspector and badge rendering. The compact badge's busy text and an `offline · busy` label were not
 observed live in DSH (the live `offline · busy` board row was an offline `pool.ephemeral` worker,
 which the panel hides by design).
+
+The activity chips were rendered from the bundled CSS with the actual DSH light and dark
+palette tokens in headless Chrome: `busy` is filled accent blue with contrasting text, `idle` and
+`unknown` are outlined chips; chip text clears WCAG AA 4.5:1 against its chip over the base,
+module-platform and layer-3 surfaces in both themes (lowest measured 4.82:1 for `unknown` on the
+dark module surface; `idle` 5.07:1, `busy` 6.38:1 light and 9.68:1 dark), and `offline · busy`
+keeps the grey state with the busy chip. `npm run check` and `npm test` pass (72 tests). The chips
+were not observed in a live DSH window after the change (the linked client bundle needs a window
+reload or a DSH restart); the live `online · idle` / `online · busy` observation above predates it.
 
 The session usage footer is observed in a reloaded DSH window (0.1.5): the panel rendered
 `16 turns · 53 steps · 155 tok/s | 323.3K tok · 91% cache hit`, matching

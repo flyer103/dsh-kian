@@ -412,8 +412,8 @@ test('worker rows render activity only when the board reports it', () => {
   const inspector = kian.KianInspector({ runs: [], workers, stats: null, runsInfo: { available: true }, outByMessageId: new Map(), t })
   const activities = collect(inspector, (node) => typeof node.props?.className === 'string' && node.props.className.startsWith('dk-worker-activity'))
   assert.deepEqual(activities.map((node) => [node.props.className, [].concat(node.props.children).join('')]), [
-    ['dk-worker-activity dk-worker-activity-busy', '· busy'],
-    ['dk-worker-activity dk-worker-activity-unknown', '· unknown']
+    ['dk-worker-activity dk-worker-activity-busy', 'busy'],
+    ['dk-worker-activity dk-worker-activity-unknown', 'unknown']
   ])
   const badge = kian.WorkerBadge({ workers, t })
   assert.equal([].concat(collect(badge, isClass('dk-workers-label'))[0].props.children).join(''), '2 online · 1 busy')
