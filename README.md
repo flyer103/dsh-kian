@@ -39,7 +39,7 @@ dsh plugin --profile desktop add @flyer103/dsh-kian
 
 # GitHub, default branch or a pinned tag
 dsh plugin --profile desktop add github:flyer103/dsh-kian
-dsh plugin --profile desktop add github:flyer103/dsh-kian#v0.3.0  # x-release-please-version
+dsh plugin --profile desktop add github:flyer103/dsh-kian#v0.4.0  # x-release-please-version
 
 # local checkout (records a link: dependency)
 cd /path/to/dsh-kian

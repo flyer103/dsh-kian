@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.0](https://github.com/flyer103/dsh-kian/compare/v0.3.0...v0.4.0) (2026-12-30)
+
+
+### Features
+
+* **ui:** modernize the Kian panel layout and activity sidebar ([8889845](https://github.com/flyer103/dsh-kian/commit/88898455656b8b467e883329fb37149f1f92d998))
+* **ui:** modernize the Kian panel layout and activity sidebar ([8f8feb8](https://github.com/flyer103/dsh-kian/commit/8f8feb8a2dd8839a3d87ae36820f596de9f52f8d))
+* **ui:** render worker busy/idle activity in the Kian panel ([39a2ff3](https://github.com/flyer103/dsh-kian/commit/39a2ff355f7125cdec6c884c874190d2f3dd4eca))
+* **ui:** render worker busy/idle activity in the Kian panel ([dc96f11](https://github.com/flyer103/dsh-kian/commit/dc96f117d98bf711fa75333def3a591e0fff1193))
+
+
+### Bug Fixes
+
+* **ui:** render worker activity as distinct chips ([88bd3f7](https://github.com/flyer103/dsh-kian/commit/88bd3f70e6e84ffd44fefff7c4adae221c12f5ae))
+* **ui:** render worker activity as distinct chips ([19b9440](https://github.com/flyer103/dsh-kian/commit/19b9440150debc6fe32755938ed695577e047eb6))
+
 ## [0.3.0](https://github.com/flyer103/dsh-kian/compare/v0.2.1...v0.3.0) (2026-12-27)
 
 
