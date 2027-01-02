@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   plugin:
-    uses: flyer103/dsh-plugin-ci/.github/workflows/plugin-test.yml@v1
+    uses: flyer103/dsh-plugin-ci/.github/workflows/plugin-test.yml@v1.1
     with:
       package-manager: npm
       working-directory: .
@@ -19,7 +19,7 @@ jobs:
       # Default typecheck would run `npm run check`, which does not syntax-check
       # scripts/install.mjs. Keep the same three files the previous workflow checked.
       typecheck-command: node --check lib/index.js && node --check lib/client.js && node --check scripts/install.mjs
-      # Every /dsh-kian/api/* route requires the x-dsh-kian: 1 header. The shared
-      # smoke GET sends only the session cookie, so no route returns 200 under
-      # that request. Leave smoke-path empty; compat then proves engines + add + dump-config.
-      smoke-path: ''
+      # Read-only GET of local thread mapping. Returns 200 with the guard header
+      # and does not call the kian bridge or kian_url.
+      smoke-path: /dsh-kian/api/threads
+      smoke-headers: '{"x-dsh-kian":"1"}'
